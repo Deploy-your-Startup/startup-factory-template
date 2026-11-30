@@ -155,3 +155,5 @@ that a checkout is current. A registered origin migration still requires shared
 history. Sync does not install a Factory template release.
 
 See [shared sandbox profiles](sandbox-profiles.md) for the common runtime and role boundaries.
+
+For recurring bots, use [automation workspaces](automation-workspaces.md) instead of the development checkout.

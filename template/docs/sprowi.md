@@ -399,6 +399,13 @@ rankings are not approval. Selecting an idea for an experiment still uses
 `select` with its file in `ideas/`; discovery never builds, publishes,
 contacts users, buys domains or deploys.
 
+#### Run independently of development
+
+Use a [dedicated automation workspace](automation-workspaces.md) for recurring
+Discovery. Prepare it once with the full private discovery state, then run the
+existing command there. Read results and record feedback in that runner afterward;
+its archive remains authoritative even while the development checkout is dirty.
+
 #### Optional local schedule
 
 Preview a daily job, then explicitly enable it on macOS:
