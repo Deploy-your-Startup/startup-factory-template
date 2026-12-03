@@ -66,6 +66,10 @@ deployment and template updates; never run Ansible directly or edit `deployment/
   `startup bootstrap --output-dir projects/startups` and register the actual Git
   remote, also after a partial bootstrap. Do not delete an interrupted project;
   bootstrap resumes it.
+- Hetzner Inference: from a startup's repository, use
+  `startup hetzner inference setup` with a CLI release that includes the command.
+  Set a monthly cap for that environment and pass the vaulted Inference Token to
+  the backend. See the [Deploy setup example](https://github.com/Deploy-your-Startup/deploy#hetzner-inference-for-a-backend).
 - Updates: `startup template update --version <release> --dry-run` in a clean
   repository, then apply, review, test and commit `.copier-answers.yml`. Factory
   updates preserve the registry and Sprowi configuration. For all registered
