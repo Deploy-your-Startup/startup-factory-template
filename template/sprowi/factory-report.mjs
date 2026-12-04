@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { renderHallScene } from './factory-hall.mjs';
 import { factoryReportStyle } from './factory-report-style.mjs';
 
 const labels = {
@@ -17,8 +18,6 @@ const floorLabels = {
   'feature.prepare': 'Brief', 'factory.approval': 'Approve', 'sprowi.feature': 'Build',
   'factory.handoff': 'Handoff', 'factory.stop': 'Stop',
 };
-const floorWidth = 1000;
-const floorHeight = 620;
 
 function html(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => (
@@ -100,29 +99,15 @@ function resolveScene(run) {
     head = stations.get((primary ?? routes[0])?.[1]?.to);
   }
   const spine = [...main].map(id => stations.get(id));
-  const sidings = [...stations.values()].filter(station => !main.has(station.id));
-  const longest = Math.max(spine.length, sidings.length);
-  const columns = Math.max(4, longest);
-  const spacing = Math.min(130, 520 / Math.max(1, spine.length - 1));
-  const firstX = 510 - spacing * Math.max(0, spine.length - 1) / 2;
-  const lastX = firstX + spacing * Math.max(0, spine.length - 1);
-  for (const [row, stack] of [spine, sidings].entries()) {
-    for (const [column, station] of stack.entries()) {
-      station.x = row === 0
-        ? firstX + spacing * column
-        : lastX - 120 - Math.min(120, (lastX - firstX) / Math.max(1, stack.length)) * column;
-      station.y = railHeight(station.x) + row * 94;
-      station.branch = row === 1;
-      station.last = visits.findLast(visit => visit.station === station.id);
-    }
-  }
+  const columns = Math.max(4, spine.length, stations.size - spine.length);
+  for (const station of stations.values()) station.last = visits.findLast(visit => visit.station === station.id);
   const edges = new Map();
   for (const station of stations.values()) {
     for (const route of Object.values(station.on ?? {})) {
       const target = stations.get(route.to);
       if (!target || target === station) continue;
       const key = `${station.index}:${target.index}`;
-      if (!edges.has(key)) edges.set(key, { key, source: station, target, branch: station.branch || target.branch || station.x > target.x });
+      if (!edges.has(key)) edges.set(key, { key, source: station, target });
     }
   }
   const travelled = new Set(visits.slice(1).map((visit, index) => `${visits[index].data?.index}:${visit.data?.index}`));
@@ -132,72 +117,18 @@ function resolveScene(run) {
   return { stations, visits, edges, travelled, current, entry, launch, columns, spine };
 }
 
-function railHeight(x) {
-  return 216 + (x - 260) * 0.575;
-}
-
-function point(station, x, y) {
-  return `--${x}:${(station.x / floorWidth * 100).toFixed(3)}%;--${y}:${(station.y / floorHeight * 100).toFixed(3)}%`;
-}
-
-function renderTrack(edge, travelled) {
-  const { source, target } = edge;
-  const offset = (target.y - source.y) / 0.575 - (target.x - source.x);
-  const turn = { x: source.x - offset / 2, y: source.y + offset * 0.575 / 2 };
-  const path = edge.branch ? [source, turn, target] : [source, target];
-  return path.slice(1).map((end, index) => {
-    const start = path[index];
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const length = Math.hypot(dx, dy) / floorWidth * 100;
-    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
-    return `<span class="track${edge.branch ? ' track-branch' : ''}" data-edge="${edge.key}" data-taken="${travelled.has(edge.key)}" style="${point(start, 'x', 'y')};--length:${length.toFixed(3)}%;--angle:${angle.toFixed(3)}deg"></span>`;
-  }).join('');
-}
-
-function renderBuilding(spine) {
-  const xStart = spine[0].x - 70;
-  const xEnd = spine.at(-1).x + 112;
-  const back = (x) => [x, railHeight(x) - 48];
-  const front = (x) => [x - 189, back(x)[1] + 108];
-  const shift = ([x, y], offset) => [x, y + offset];
-  const shape = (...points) => 'clip-path:polygon(' + points.map(([x, y]) =>
-    (x / floorWidth * 100).toFixed(2) + '% ' + (y / floorHeight * 100).toFixed(2) + '%').join(',') + ')';
-  const base = [front(xStart), back(xStart), back(xEnd), front(xEnd)];
-  const wall = [shift(back(xStart), -92), shift(back(xEnd), -92), back(xEnd), back(xStart)];
-  const small = (x, y) => point({ x, y }, 'x', 'y');
-  const windows = Array.from({ length: Math.floor((xEnd - xStart) / 61) }, (_, index) => {
-    const x = xStart + 27 + index * 61;
-    return `<span class="plant-window" style="${small(x, back(x)[1] - 61)}"></span>`;
-  }).join('');
-  const stacks = [0.26, 0.73].map(share => {
-    const x = xStart + (xEnd - xStart) * share;
-    const position = small(x, back(x)[1] - 123);
-    return `<span class="plant-stack" style="${position}"></span><span class="plant-vent" style="${position}"></span>`;
-  }).join('');
-  const [signX, signY] = shift(wall[0], -15);
-  return `<div class="floorplan" aria-hidden="true">
-    <span class="floor-shadow" style="${shape(...base.map(coordinate => shift(coordinate, 26)))}"></span>
-    <span class="floor-edge" style="${shape(base[0], base[3], base[2], shift(base[2], 17), shift(base[3], 17), shift(base[0], 17))}"></span>
-    <span class="floorboard" style="${shape(...base)}"></span>
-    <span class="wall" style="${shape(...wall)}"></span>
-    <span class="wall-cap" style="${shape(wall[0], wall[1], shift(wall[1], 6), shift(wall[0], 6))}"></span>
-    ${windows}${stacks}<span class="plant-sign" style="${small(signX, signY)}">STARTUP WORKS</span>
-  </div>`;
-}
-
 function renderHall(scene, run, summary) {
-  const { stations, current, entry, launch } = scene;
+  const { current, entry, launch } = scene;
   if (!entry) return '<div class="empty">This workflow has no configured stations.</div>';
   const pallet = current?.data ?? entry;
-  const connections = [...scene.edges.values()].map(edge => renderTrack(edge, scene.travelled)).join('');
-  const sites = [...stations.values()].map(station => {
-    const status = station.last?.status ?? 'pending';
-    const label = station.label ?? station.id;
-    return `<a class="station" data-site="${station.index}" data-role="${station.role}" data-label="${html(label)}" data-state="${status}" data-selected="${station === pallet}" href="#${station.last?.anchor ?? `station-${station.index}`}" aria-label="${html(label)}, ${labels[status]}" title="${html(label)}" style="${point(station, 'x', 'y')}">
-      <span class="station-shadow" aria-hidden="true"></span><span class="machine" aria-hidden="true"><span class="machine-top"></span><span class="machine-front"></span><span class="machine-side"></span><span class="machine-glyph glyph-${station.role}"></span><span class="machine-frame"></span><span class="stack-light"></span></span>
-      <span class="station-tag">${html(floorLabels[station.uses] ?? label)}</span></a>`;
-  }).join('');
+  const hall = renderHallScene(scene, {
+    html, selected: pallet, workpiece: current?.workpiece ?? 'plan', flight: launch,
+    live: run.status === 'running', name: run.name,
+    labelOf: station => station.label ?? station.id,
+    shortOf: station => floorLabels[station.uses] ?? station.label ?? station.id,
+    stateOf: station => station.last?.status ?? 'pending',
+    hrefOf: station => `#${station.last?.anchor ?? `station-${station.index}`}`,
+  });
   const stationLabel = current?.data?.label ?? current?.station;
   const meta = [current && elapsed(current, run), stationLabel !== summary && stationLabel].filter(Boolean).join(' · ');
   const playback = scene.visits.length > 1 ? `<div class="playback"><button type="button" data-action="previous" aria-label="Previous">‹</button><button type="button" data-action="play" aria-pressed="false">Play run</button><button type="button" data-action="next" aria-label="Next">›</button></div>` : '';
@@ -207,15 +138,8 @@ function renderHall(scene, run, summary) {
     <p class="scene-state" data-scene-state data-state="${valueStatus(run.status, 'ready')}">${summary}</p><p class="scene-output" data-scene-output>${html(current?.output ?? '')}</p>
   </div>
   <div class="hall-viewport" aria-label="Isometric factory floor">
-    <div class="hall-canvas" data-density="${scene.columns > 5 ? 'compact' : 'standard'}" style="--scene-ratio:${floorWidth}/${floorHeight}">
-      <div class="hall-camera" data-hall-camera data-motion="${run.status === 'running' ? 'moving' : 'idle'}">
-        ${renderBuilding(scene.spine.length ? scene.spine : [entry])}
-        <div class="tracks" aria-hidden="true">${connections}</div>${sites}
-        <div class="pallet" aria-hidden="true" data-pallet data-flight="${launch}" data-workpiece="${current?.workpiece ?? 'plan'}" style="${point(pallet, 'x', 'y')}">
-          <span class="carriage"></span><span class="blueprint"></span>
-          <span class="rocket"><span class="rocket-tail"></span><span class="rocket-fin"></span><span class="rocket-body"></span><span class="rocket-window"></span></span>
-        </div>
-      </div>
+    <div class="hall-canvas" data-density="${scene.columns > 5 ? 'compact' : 'standard'}" style="--scene-ratio:${hall.ratio};--scene-aspect:${hall.aspect}">
+      <div class="hall-camera" data-hall-camera data-motion="${run.status === 'running' ? 'moving' : 'idle'}">${hall.markup}</div>
     </div>
   </div>${controls}`;
 }
@@ -466,7 +390,7 @@ const script = `(() => {
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
     event.preventDefault();
     stop();
-    window.history.pushState(null, '', link.hash);
+    window.history.pushState(null, '', link.getAttribute('href'));
     update();
   });
   window.addEventListener('keydown', event => {

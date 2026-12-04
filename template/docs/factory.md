@@ -24,6 +24,18 @@ distribution and measurement plan:
 The existing `discover run` workflow files its own batches in `ideas/`.
 [Read about Discovery and experiment measurement](sprowi.md#testing-a-startup-idea).
 
+## Read the hall
+
+Each station of the `factory.yaml` line is a block on the belt; stations off
+the main line, such as **Stop**, stand in front of it on floor paths. A block
+carries its symbol, a mark for its crew (person, agent, both or automated) and
+its short name on the floor. Colour only marks what needs attention: blocks
+light up once the run has visited them, the lamp blinks green while a station
+runs, the block turns yellow when it waits for you, and the lamp turns red when
+it failed. The rocket on its sled shows the workpiece: an outline while the
+brief is planned, a hull under construction, a finished rocket when a verified
+patch is ready, lifting off at the handoff, and grey after a stop.
+
 ## Run a feature
 
 Create a Sprowi task with a brief and acceptance scenarios. The Factory resolves
