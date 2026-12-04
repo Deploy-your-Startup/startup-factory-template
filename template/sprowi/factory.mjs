@@ -116,14 +116,26 @@ function writeIndex(factory) {
       if (recoverInterrupted(run)) saveRun(run, directory);
       return [run];
     });
-  atomicWrite(index, renderFactoryIndex(factory, history, { workshops: renderWorkshops(factory, history) }));
+  atomicWrite(index, renderFactoryIndex(factory, history, { workshops: renderWorkshops(factory, history), playbook: hubPlaybook() }));
+}
+
+// The YAML text a hall renders, so every report can show its own playbook.
+function hubPlaybook() {
+  return { path: "factory.yaml", source: readFileSync(playbook, "utf8") };
+}
+
+function startupPlaybook(target, startup) {
+  return startup?.factory
+    ? { path: target + "/factory.yaml", revision: startup.revision, source: startup.source }
+    : hubPlaybook();
 }
 
 function workshopDefinition(factory, target) {
-  if (!target) return factory.workflows.discovery;
+  if (!target) return { definition: factory.workflows.discovery, playbook: hubPlaybook() };
   if (!preparedWorkshops.has(target)) {
     const path = join(hubRoot, "projects/startups", target);
     let definition;
+    let source = hubPlaybook();
     let configured = false;
     let description = "Uses the Factory's default feature line.";
     if (existsSync(path)) {
@@ -131,6 +143,7 @@ function workshopDefinition(factory, target) {
         const startup = readStartupPlaybook(target);
         configured = startup.configured;
         definition = startup.factory?.workflows.feature;
+        source = startupPlaybook(target, startup);
         if (!configured) description = "Add startup-interface.yaml to connect project checks.";
         else if (definition) description = "Uses this startup's own factory.yaml.";
       } catch {
@@ -139,10 +152,10 @@ function workshopDefinition(factory, target) {
     } else {
       description = "Clone this startup to start a run.";
     }
-    preparedWorkshops.set(target, { definition, description, configured });
+    preparedWorkshops.set(target, { definition, description, configured, playbook: definition ? source : hubPlaybook() });
   }
   const workshop = preparedWorkshops.get(target);
-  return workshop.definition ?? factory.workflows.feature;
+  return { definition: workshop.definition ?? factory.workflows.feature, playbook: workshop.playbook };
 }
 
 function renderWorkshops(factory, history) {
@@ -155,10 +168,13 @@ function renderWorkshops(factory, history) {
     const scoped = history.filter((run) => run.workflow === workflow &&
       (workflow === "discovery" || (run.target ?? run.feature?.project) === target));
     const latest = scoped.find((run) => run.status === "running") ?? scoped[0];
-    const definition = latest?.definition ?? workshopDefinition(factory, target);
+    const prepared = workshopDefinition(factory, target);
+    const definition = latest?.definition ?? prepared.definition;
     if (!definition) return [];
     const status = target && !preparedWorkshops.get(target)?.configured ? "setup" : "ready";
-    const workshop = { name: label, workflow, target, definition, status, visits: [], ...latest };
+    // A run records the playbook it ran; older runs show the current file, marked as such.
+    const playbook = latest ? latest.playbook ?? { ...prepared.playbook, current: true } : prepared.playbook;
+    const workshop = { name: label, workflow, target, definition, status, visits: [], ...latest, playbook };
     workshop.name = label;
     const href = "workshops/" + slug + ".html";
     atomicWrite(join(runs, href), renderFactoryReport(workshop, {
@@ -169,7 +185,7 @@ function renderWorkshops(factory, history) {
       monitor: true,
     }));
     return [{
-      label, href, workflow, status, run: latest,
+      label, href, workflow, status, run: latest, definition, playbook,
       description: description ?? preparedWorkshops.get(target)?.description,
     }];
   });
@@ -210,17 +226,34 @@ function measuredProgress(context, visit) {
   };
 }
 
+// factory.yaml chooses engine and model per model station; --engine and --model
+// override them for one run, and the Sprowi configuration fills what neither sets.
+function modelStation(definition, uses) {
+  return Object.values(definition.stations).find((station) => station.uses === uses) ?? {};
+}
+
+function modelSource(options = {}, station = {}) {
+  if (options.engine || options.model) return "run option";
+  return station.engine || station.model ? "factory.yaml" : "Sprowi config";
+}
+
 const stationActions = {
   async "discovery.research"(context, visit) {
-    context.research = await prepareDiscovery(context.options);
+    const proposals = modelStation(context.run.definition, "sprowi.discovery");
+    context.research = await prepareDiscovery({ ...context.options, engine: context.options.engine ?? proposals.engine });
     atomicWrite(join(context.directory, "research.json"), JSON.stringify(context.research.report, null, 2) + "\n");
     visit.artifacts = [file("Research sources", "research.json")];
     return { outcome: "ready" };
   },
 
   async "sprowi.discovery"(context, visit) {
+    const station = context.run.definition.stations[visit.station];
+    const model = context.options.model ?? station.model;
+    const { engine } = context.research;
+    visit.machine = { engine: engine.name, model: model ?? engine.model, source: modelSource(context.options, station) };
+    checkpoint(context);
     const result = await generateDiscoveryPreview({
-      options: { ...context.options, rounds: context.run.definition.maxRounds },
+      options: { ...context.options, model, budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
       prepared: context.research,
       directory: context.directory,
       onProgress: measuredProgress(context, visit),
@@ -242,7 +275,14 @@ const stationActions = {
   },
 
   "feature.prepare"(context, visit) {
-    context.run.feature = prepareFeature(context.options, context.directory);
+    const build = modelStation(context.run.definition, "sprowi.feature");
+    context.run.feature = prepareFeature({
+      ...context.options,
+      engine: context.options.engine ?? build.engine,
+      model: context.options.model ?? build.model,
+      budget: context.run.definition.budget,
+    }, context.directory);
+    context.run.feature.machine.source = modelSource(context.options, build);
     context.run.title = context.run.feature.title;
     visit.detail = context.run.feature.provenance;
     visit.artifacts = [file("Brief", "brief/task.md")];
@@ -254,8 +294,10 @@ const stationActions = {
   },
 
   async "sprowi.feature"(context, visit) {
+    visit.machine = context.run.feature.machine;
     const result = await buildFeature(context.run.feature, context.directory, {
       rounds: context.run.definition.maxRounds,
+      budget: context.run.definition.budget,
       onProgress: measuredProgress(context, visit),
     });
     visit.detail = result.detail;
@@ -326,7 +368,8 @@ async function start(factory, workflow, options) {
   const directory = runDirectory(id);
   mkdirSync(directory, { mode: 0o700 });
   const title = workflow === "discovery" ? (options.for ? "Ideas for " + options.for : "Discover startup ideas") : options.task;
-  const run = { version: 1, id, name: chosen.name, title, target: options.for, workflow, definition, startedAt, status: "running", pid: process.pid, visits: [] };
+  const playbookSource = workflow === "feature" && options.for ? startupPlaybook(options.for, startup) : hubPlaybook();
+  const run = { version: 1, id, name: chosen.name, title, target: options.for, workflow, definition, playbook: playbookSource, startedAt, status: "running", pid: process.pid, visits: [] };
   const context = { factory, run, directory, options };
   checkpoint(context);
   console.log("FACTORY_HALL " + index);

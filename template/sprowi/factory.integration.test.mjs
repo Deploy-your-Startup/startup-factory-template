@@ -20,6 +20,16 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+function logLines(f, name) {
+  return readFileSync(join(f.root, name), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
+// The model each engine call received and the cost limit of each sandboxed call.
+function modelCalls(f) {
+  const costs = logLines(f, "limits.log").map(({ maxCostUsd }) => maxCostUsd);
+  return logLines(f, "models.log").map(({ model }) => ({ model, maxCostUsd: new Set(costs).size === 1 ? costs[0] : costs }));
+}
+
 function readRun(f, result) {
   const output = `${result.stdout}\n${result.stderr}`;
   const reportedPath = /^FACTORY_REPORT (.+)$/m.exec(output)?.[1];
@@ -61,15 +71,21 @@ test("GIVEN Discovery auto-publishes WHEN the Factory runs it THEN ranked propos
   assert.equal(check.status, 0, check.stdout + check.stderr);
   assert.equal(existsSync(f.runs), false, "Checking configuration does not start a run.");
 
-  const result = await f.command("run", "discovery", "--research-file", f.research);
+  const result = await f.command("run", "discovery", "--research-file", f.research, "--model", "claude-fable-5-2");
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const { run, report, html } = readRun(f, result);
   assert.equal(run.workflow, "discovery");
+  assert.deepEqual(run.visits[1].machine, { engine: "claude", model: "claude-fable-5-2", source: "run option" });
+  assert.ok(modelCalls(f).every(({ model, maxCostUsd }) => model === "claude-fable-5-2" && maxCostUsd === 3));
+  assert.match(html, /Overridden for this run with --engine or --model/);
   assert.equal(run.status, "waiting");
   assert.deepEqual(run.visits.map(({ station }) => station), ["research", "proposals", "selection"]);
   assert.equal(run.visits.at(-1).status, "waiting");
   assert.match(html, /<h2\b[^>]*>Factory hall<\/h2>/);
   assert.match(html, /Choose an idea to continue/);
+  // Sprowi, the startup leader, waits beside the station that needs the owner and stays out of the accessibility tree.
+  assert.match(html, /<div class="sprowi-guide" aria-hidden="true" data-sprowi style="--x:[\d.]+%;--y:[\d.]+%;--sw:[\d.]+%"><svg class="sprowi-svg"[^>]*aria-hidden="true"[^>]*><g class="sprowi" data-pose="ask">/);
+  assert.match(html, /data-site="\d+"[^>]*style="--x:[\d.]+%;--y:[\d.]+%;--gx:[\d.]+%;--gy:[\d.]+%"/);
   assert.match(html, /Build and review ideas/);
   assert.match(html, /href="#visit-1"/);
 
@@ -96,6 +112,7 @@ test("GIVEN Discovery auto-publishes WHEN the Factory runs it THEN ranked propos
   const index = join(f.runs, "index.html");
   assert.ok(open.stdout.includes(index), open.stdout);
   assert.ok(readFileSync(index, "utf8").includes(`${run.id}/report.html`), "The Factory index links the recorded run.");
+  assert.match(readFileSync(index, "utf8"), /<g class="sprowi-floor" aria-hidden="true"[^>]*><g class="sprowi" data-pose="ask">/);
 
   const experiment = join(f.factory, "sprowi/experiments/shortcut-probe");
   const invalid = await f.command("select", run.id, "../other.md", "shortcut-probe");
@@ -120,7 +137,9 @@ test("GIVEN an edited route and budget WHEN the Factory runs and replays it THEN
     .replace("maxRounds: 2", "maxRounds: 3")
     .replace("to: selection", "to: owner-choice")
     .replace("      selection:", "      owner-choice:")
-    .replace("label: Choose an idea", "label: Pick a candidate idea");
+    .replace("label: Choose an idea", "label: Pick a candidate idea")
+    .replace("model: claude-haiku-5-5", "model: claude-sonnet-5-5")
+    .replace("claude: { costUsd: 3 }", "claude: { costUsd: 2 }");
   writeFileSync(f.playbook, custom);
   f.git("add", "factory.yaml");
   f.git("commit", "-qm", "customize the Discovery line");
@@ -132,6 +151,13 @@ test("GIVEN an edited route and budget WHEN the Factory runs and replays it THEN
   assert.equal(readJson(join(dirname(report), "discovery/result.json")).maxRounds, 3);
   assert.deepEqual(run.visits.map(({ station }) => station), ["research", "proposals", "owner-choice"]);
   assert.match(html, /Pick a candidate idea/);
+  assert.deepEqual(run.visits[1].machine, { engine: "claude", model: "claude-sonnet-5-5", source: "factory.yaml" });
+  const calls = modelCalls(f);
+  assert.ok(calls.length > 0 && calls.every(({ model, maxCostUsd }) => model === "claude-sonnet-5-5" && maxCostUsd === 2), JSON.stringify(calls));
+  assert.match(html, /workflows\.<wbr>discovery\.<wbr>stations\.<wbr>proposals\.<wbr>model/);
+  assert.match(html, /workflows\.<wbr>discovery\.<wbr>budget\.<wbr>claude\.<wbr>costUsd/);
+  assert.deepEqual(run.playbook, { path: "factory.yaml", source: custom });
+  assert.match(html, /<a class="yaml-station" href="#visit-3" data-yaml-station="\d+"><span class="yaml-line" data-n="\d+">      <span class="yk">owner-choice<\/span>:/);
 
   writeFileSync(f.playbook, custom.replace("Pick a candidate idea", "Choose a different candidate"));
   rmSync(report);
@@ -200,6 +226,24 @@ test("GIVEN a missing handoff station WHEN checking or running the Factory THEN 
   assert.equal(existsSync(join(f.root, "prompts.log")), false);
 });
 
+test("GIVEN model settings on the wrong station or an unknown budget WHEN checking the Factory THEN validation names the YAML path", async (t) => {
+  const f = factoryFixture(t);
+  const original = readFileSync(f.playbook, "utf8");
+  const cases = [
+    [original.replace("uses: discovery.research\n", "uses: discovery.research\n        model: claude-opus-5-5\n"),
+      /workflows\.discovery\.stations\.research: only model stations take engine or model/],
+    [original.replace("engine: claude", "engine: gemini"), /workflows\.discovery\.stations\.proposals\.engine: use one of claude, codex, opencode, copilot/],
+    [original.replace("claude: { costUsd: 3 }", "claude: { dollars: 3 }"), /workflows\.discovery\.budget\.claude: unknown field dollars/],
+    [original.replace("claude: { costUsd: 3 }", "claude: { costUsd: 0 }"), /workflows\.discovery\.budget\.claude\.costUsd: expected a number above 0/],
+  ];
+  for (const [playbook, diagnostic] of cases) {
+    writeFileSync(f.playbook, playbook);
+    const check = await f.command("check");
+    assert.equal(check.status, 1, check.stdout + check.stderr);
+    assert.match(check.stderr, diagnostic);
+  }
+});
+
 function featureFixture(t) {
   const f = factoryFixture(t);
   const project = join(f.factory, "projects/startups/demo");
@@ -211,6 +255,8 @@ workflows:
   feature:
     entry: prepare
     maxRounds: 4
+    budget:
+      claude: { costUsd: 1.5 }
     stations:
       prepare:
         uses: feature.prepare
@@ -226,6 +272,8 @@ workflows:
       build:
         uses: sprowi.feature
         label: Build the demo shortcut
+        engine: claude
+        model: claude-opus-5-5
         on:
           passed: { to: handoff, artifact: Verified demo patch }
           failed: { to: stop, artifact: Demo check errors }
@@ -276,6 +324,9 @@ test("GIVEN a registered startup with a committed factory WHEN opening the portf
   assert.match(demo, /Build the demo shortcut/);
   assert.match(demo, /href="\.\.\/index\.html"/);
   assert.doesNotMatch(demo, /id="visit-1"/);
+  assert.match(demo, /demo\/factory\.yaml · @ [0-9a-f]{12} · workflow feature/);
+  assert.match(index, /data-yaml-workflow="discovery"/);
+  assert.match(demo, /<button type="button" class="yaml-toggle" data-action="yaml" aria-pressed="true" hidden>Hide YAML<\/button>/);
   assert.equal(existsSync(join(f.root, "prompts.log")), false);
   assert.equal(existsSync(join(f.root, "sandboxes.json")), false);
 });
@@ -309,6 +360,10 @@ test("GIVEN a committed startup factory and interface WHEN the owner approves TH
   assert.equal(run.name, "Demo Shortcut Workshop");
   assert.equal(run.target, "demo");
   assert.equal(run.definition.maxRounds, 4);
+  assert.equal(run.playbook.path, "demo/factory.yaml");
+  assert.equal(run.playbook.revision, head.trim());
+  assert.match(run.playbook.source, /maxRounds: 4/);
+  assert.ok(html.includes(`demo/factory.yaml · @ ${head.slice(0, 12)}`));
   assert.deepEqual(run.visits.map(({ station }) => station), ["prepare", "approve"]);
   assert.match(html, /Waiting for your decision/);
   assert.match(html, /Build the demo shortcut/);
@@ -326,8 +381,14 @@ test("GIVEN a committed startup factory and interface WHEN the owner approves TH
   assert.equal(approval.status, 0, approval.stdout + approval.stderr);
   const completed = readRun(f, preparation);
   assert.equal(completed.run.status, "passed");
+  assert.deepEqual(completed.run.visits[2].machine, { engine: "claude", model: "claude-opus-5-5", source: "factory.yaml" });
+  const calls = modelCalls(f);
+  assert.ok(calls.length > 0 && calls.every(({ model, maxCostUsd }) => model === "claude-opus-5-5" && maxCostUsd === 1.5), JSON.stringify(calls));
+  assert.match(completed.html, /Ran with/);
+  assert.match(completed.html, /workflows\.<wbr>feature\.<wbr>stations\.<wbr>build\.<wbr>model/);
   assert.deepEqual(completed.run.visits.map(({ station }) => station), ["prepare", "approve", "build", "handoff"]);
   assert.match(completed.html, /Verified patch ready/);
+  assert.match(completed.html, /<g class="sprowi" data-pose="wave">/);
   const implementation = join(dirname(report), "implementation");
   const outcome = readJson(join(implementation, "result.json"));
   assert.equal(outcome.status, "verified");

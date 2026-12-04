@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveProject, validateConfig } from "./lib.mjs";
+import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveEngine, resolveProject, validateConfig } from "./lib.mjs";
+import { configWithBudget } from "./factory-definition.mjs";
 import { loadFactoryYaml, parseFactoryYaml } from "./factory-definition.mjs";
 
 const interfaceFile = "startup-interface.yaml";
@@ -63,13 +64,13 @@ function readStartupInterface(project) {
   return { resources, setupCommands, acceptanceCommands };
 }
 
-function configuration(project, manifest) {
+function configuration(project, manifest, budget) {
   const defaults = readJson(join(hubRoot, "sprowi/config.default.json"));
   const profile = join(hubRoot, "sprowi/projects", project.name + ".json");
   if (!manifest && !existsSync(profile)) {
     throw new Error(project.name + ": add " + interfaceFile + " to enable Factory feature runs.");
   }
-  const config = mergeConfig(defaults, existsSync(profile) ? readJson(profile) : {});
+  const config = configWithBudget(mergeConfig(defaults, existsSync(profile) ? readJson(profile) : {}), budget);
   if (manifest) {
     config.setupCommands = manifest.setupCommands;
     config.acceptanceCommands = manifest.acceptanceCommands;
@@ -99,7 +100,7 @@ export function readStartupPlaybook(name) {
   const project = checkout(name);
   const source = readBlob(project, "factory.yaml", false);
   const configured = readBlob(project, interfaceFile, false) !== null || existsSync(join(hubRoot, "sprowi/projects", name + ".json"));
-  return { factory: source === null ? null : loadFactoryYaml(source, name + "/factory.yaml"), revision: project.revision, configured };
+  return { factory: source === null ? null : loadFactoryYaml(source, name + "/factory.yaml"), source, revision: project.revision, configured };
 }
 
 function writePrivate(path, content) {
@@ -121,7 +122,7 @@ export function prepareFeature(options, directory) {
     throw new Error(project.name + ": use a clean checkout before preparing a Factory run.");
   }
   const manifest = readStartupInterface(project);
-  const config = configuration(project, manifest);
+  const config = configuration(project, manifest, options.budget);
   const source = join(hubRoot, "sprowi/tasks", project.name, options.task);
   const target = join(directory, "brief");
   mkdirSync(target, { mode: 0o700 });
@@ -159,18 +160,19 @@ export function prepareFeature(options, directory) {
     provenance: project.name + " · " + project.revision.slice(0, 12) + " · " + sources +
       " · checks: " + Object.keys(config.acceptanceCommands).join(", "),
     engine: options.engine, model: options.model,
+    machine: { engine: resolveEngine(config, options.engine).name, model: options.model ?? resolveEngine(config, options.engine).model },
     configDigest: digest(JSON.stringify(config)),
     inputNames,
     briefDigest: briefDigest(target, inputNames),
   };
 }
 
-export async function buildFeature(brief, directory, { rounds, onProgress }) {
+export async function buildFeature(brief, directory, { rounds, budget, onProgress }) {
   const project = checkout(brief.project);
   if (project.revision !== brief.revision) {
     throw new Error("The startup revision changed after this brief was prepared. Prepare a new run for approval.");
   }
-  const config = configuration(project, readStartupInterface(project));
+  const config = configuration(project, readStartupInterface(project), budget);
   const taskDirectory = join(directory, "brief");
   if (digest(JSON.stringify(config)) !== brief.configDigest || briefDigest(taskDirectory, brief.inputNames) !== brief.briefDigest) {
     throw new Error("The pinned brief or checks changed. Prepare a new run for approval.");

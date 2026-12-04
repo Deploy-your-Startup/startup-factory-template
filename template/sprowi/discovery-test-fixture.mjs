@@ -40,7 +40,7 @@ export function fixture(engine = "claude") {
   const executable = (name, text) => writeFileSync(join(bin, name), `#!${process.execPath}\n${text}`, { mode: 0o755 });
   executable("npm", `console.log(${JSON.stringify(root)});`);
   executable("sbx", `
-import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 const args=process.argv.slice(2), stateFile=${JSON.stringify(join(root, "sandboxes.json"))};
 const state=existsSync(stateFile)?JSON.parse(readFileSync(stateFile,'utf8')):{};
@@ -57,6 +57,7 @@ if(args[0]==='env'&&args[1]==='create'){
 if(args[0]==='env'&&args[1]==='rm')process.exit(0);
 if(args[0]==='exec'){
  const values=state[args[3]];if(!values)process.exit(97);
+ if(values.config&&existsSync(values.config))appendFileSync(${JSON.stringify(join(root, "limits.log"))},JSON.stringify(JSON.parse(readFileSync(values.config,'utf8')).engines.claude.limits)+'\\n');
  const result=spawnSync(args[4],args.slice(5),{cwd:args[2],stdio:'inherit',env:{...process.env,
  SPROWI_ENGINE:values.engine||'',SPROWI_CONFIG:values.config,SPROWI_INPUT_DIR:values.input,
  SPROWI_OUTPUT_DIR:values.output,SPROWI_WORKSPACE:values.workspace,ANTHROPIC_AUTH_TOKEN:'synthetic-placeholder',OPENAI_API_KEY:'synthetic-placeholder'}});
@@ -69,6 +70,8 @@ import {mkdirSync,readFileSync,readdirSync,writeFileSync,appendFileSync,existsSy
 import {join} from 'node:path';
 const prompt=process.argv.slice(2).find(v=>v.includes('BEGIN TASK DOCUMENT'))||'';
 appendFileSync(${JSON.stringify(join(root, "prompts.log"))}, prompt+'\\n');
+const modelFlag=process.argv.indexOf('--model');
+appendFileSync(${JSON.stringify(join(root, "models.log"))}, JSON.stringify({model:modelFlag>0?process.argv[modelFlag+1]:null})+'\\n');
 if(prompt.startsWith('Review')){
  if(!existsSync(${JSON.stringify(join(root, "omit-review"))})){
   const path=/write your verdict as JSON to (.+)\\nand nothing/.exec(prompt)[1];

@@ -8,6 +8,7 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { hubRoot, loadConfig, productDescriptions, readJson, resolveEngine, resolveProject, validatePatch } from "./lib.mjs";
 import { existingTitles, fileIdeas, publishSettings } from "./discovery-ideas.mjs";
+import { configWithBudget } from "./factory-definition.mjs";
 import { parsePersonas } from "./experiment.mjs";
 
 const directory = join(hubRoot, "sprowi/discovery");
@@ -239,10 +240,11 @@ function writeDiscoveryTask(attempt, day, config, report, focus) {
   return task;
 }
 
-async function runDiscoveryTask({ task, engine, model, rounds, expectedRevision, onProgress, outputDirectory }) {
+async function runDiscoveryTask({ task, engine, model, budget, rounds, expectedRevision, onProgress, outputDirectory }) {
   const { runLoop } = await import("./run-local.mjs");
   const result = await runLoop({
     projectName: "startup-factory", taskDirectory: task, engineName: engine.name, model,
+    configuration: budget ? configWithBudget(loadConfig("startup-factory"), budget) : undefined,
     rounds, expectedRevision, onProgress, outputDirectory, publish: false,
   });
   if (!["verified", "verified-with-findings"].includes(result.status)) throw new Error(`Unexpected Sprowi status: ${result.status}`);
@@ -293,7 +295,7 @@ export async function generateDiscoveryPreview({ options = {}, prepared, directo
   json(join(work, "research.json"), report);
   const task = writeDiscoveryTask(work, day, config, report, focus);
   const result = await runDiscoveryTask({
-    task, engine, model: options.model, rounds, expectedRevision: revision, onProgress,
+    task, engine, model: options.model, budget: options.budget, rounds, expectedRevision: revision, onProgress,
     outputDirectory: join(work, "runner"),
   });
   const archiveStarted = performance.now();

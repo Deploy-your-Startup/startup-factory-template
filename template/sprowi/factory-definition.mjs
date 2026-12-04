@@ -1,16 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { ENGINES } from "./lib.mjs";
 
 const identifier = /^[a-z][a-z0-9-]{0,47}$/;
 const crews = ["human", "pair", "ai", "machine"];
 
 const handlers = {
   "discovery.research": { receives: "start", outcomes: { ready: "research", failed: "failure" } },
-  "sprowi.discovery": { receives: "research", outcomes: { ready: "ideas", failed: "failure" } },
+  "sprowi.discovery": { receives: "research", outcomes: { ready: "ideas", failed: "failure" }, model: true },
   "factory.await-selection": { receives: "ideas", outcomes: {} },
   "feature.prepare": { receives: "start", outcomes: { ready: "brief", failed: "failure" } },
   "factory.approval": { receives: "brief", outcomes: { approved: "brief" } },
-  "sprowi.feature": { receives: "brief", outcomes: { passed: "patch", failed: "failure" } },
+  "sprowi.feature": { receives: "brief", outcomes: { passed: "patch", failed: "failure" }, model: true },
   "factory.handoff": { receives: "patch", outcomes: {} },
   "factory.stop": { receives: "failure", outcomes: {} },
 };
@@ -55,9 +56,51 @@ function label(value, location) {
   }
 }
 
+// factory.yaml budgets map onto the engine limits of the Sprowi configuration.
+export const budgetLimits = { costUsd: "maxCostUsd", tokens: "maxTotalTokens", credits: "maxAiCredits" };
+const budgetCeilings = { costUsd: 1000, tokens: 100_000_000, credits: 100_000 };
+
+function limitsFor(budget, engine) {
+  return Object.fromEntries(Object.entries(budget?.[engine] ?? {}).map(([key, value]) => [budgetLimits[key], value]));
+}
+
+// A whole Sprowi configuration with the workflow's budget laid over every engine it names.
+export function configWithBudget(config, budget) {
+  if (!budget) return config;
+  const engines = { ...config.engines };
+  for (const name of Object.keys(budget)) {
+    if (engines[name]) engines[name] = { ...engines[name], limits: { ...engines[name].limits, ...limitsFor(budget, name) } };
+  }
+  return { ...config, engines };
+}
+
+function validateBudget(budget, location) {
+  requireShape(budget, ENGINES, location);
+  for (const [engine, limits] of Object.entries(budget)) {
+    requireShape(limits, Object.keys(budgetLimits), location + "." + engine);
+    for (const [key, value] of Object.entries(limits)) {
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > budgetCeilings[key]) {
+        throw new Error(location + "." + engine + "." + key + ": expected a number above 0 and at most " + budgetCeilings[key] + ".");
+      }
+    }
+  }
+}
+
+function validateModelSettings(station, location) {
+  if (station.engine === undefined && station.model === undefined) return;
+  if (!handlers[station.uses].model) throw new Error(location + ": only model stations take engine or model.");
+  if (station.engine !== undefined && !ENGINES.includes(station.engine)) {
+    throw new Error(location + ".engine: use one of " + ENGINES.join(", ") + ".");
+  }
+  if (station.model !== undefined && (typeof station.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(station.model))) {
+    throw new Error(location + ".model: expected a model name of 1–120 characters.");
+  }
+}
+
 function validateWorkflow(workflow, path) {
-  requireShape(workflow, ["entry", "maxRounds", "stations"], path);
+  requireShape(workflow, ["entry", "maxRounds", "budget", "stations"], path);
   const { entry, maxRounds, stations } = workflow;
+  if (workflow.budget !== undefined) validateBudget(workflow.budget, path + ".budget");
   if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 5) {
     throw new Error(path + ".maxRounds: expected an integer from 1 to 5.");
   }
@@ -68,8 +111,9 @@ function validateWorkflow(workflow, path) {
   for (const [id, station] of Object.entries(stations)) {
     const location = path + ".stations." + id;
     if (!identifier.test(id)) throw new Error(location + ": invalid station ID.");
-    requireShape(station, ["uses", "label", "crew", "on"], location);
+    requireShape(station, ["uses", "label", "crew", "engine", "model", "on"], location);
     if (!Object.hasOwn(handlers, station.uses)) throw new Error(location + ": unknown handler " + station.uses + ".");
+    validateModelSettings(station, location);
     label(station.label, location + ".label");
     if (station.crew !== undefined && !crews.includes(station.crew)) throw new Error(location + ": invalid crew.");
     const { outcomes } = handlers[station.uses];

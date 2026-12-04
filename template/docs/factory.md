@@ -83,6 +83,28 @@ actions supply the checks and hub settings still supply the engine and limits.
 ## Adjust the production line
 
 `factory.yaml` sets the stations, transitions, artifact labels and round limits.
+Model stations (`sprowi.discovery`, `sprowi.feature`) choose their `engine`
+(`claude`, `codex`, `opencode` or `copilot`) and `model`. A workflow's `budget`
+caps each engine for the whole run with `costUsd`, `tokens` or `credits`:
+
+```yaml
+  feature:
+    entry: prepare
+    maxRounds: 2
+    budget:
+      claude: { costUsd: 3 }
+    stations:
+      build:
+        uses: sprowi.feature
+        label: Build, check and review
+        engine: claude
+        model: claude-sonnet-5-5
+```
+
+What the YAML leaves out comes from `sprowi/config.default.json`, which also
+holds the credentials' Keychain services. `--engine` and `--model` override the
+YAML for one run. Each model station's details show the settings it ran with
+and the YAML path that sets them.
 Run `./scripts/sprowi.sh factory check` after editing it. The Factory records
 the resolved graph and visits in `sprowi/runs/_factory/<run-id>/`. The current
 hall refreshes as the host records each visit. For any previous run, rebuild
