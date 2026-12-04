@@ -68,9 +68,15 @@ function resolveScene(run) {
     const role = stationRole(definition.uses);
     return [id, { ...definition, id, index, role, crew: stationCrew(definition, role) }];
   }));
-  const visits = (run.visits ?? []).map((visit, index) => ({
-    ...visit, status: valueStatus(visit.status), index, anchor: `visit-${index + 1}`, data: stations.get(visit.station),
-  }));
+  const visits = (run.visits ?? []).map((visit, index, history) => {
+    const data = stations.get(visit.station);
+    const review = visit.checks?.findLast(check => check.station === 'review');
+    const showReview = visit.status === 'passed' && data?.uses === 'sprowi.discovery' &&
+      ['findings', 'unavailable'].includes(review?.status);
+    const artifacts = visit.artifacts ?? (data?.uses === 'factory.await-selection' ? history[index - 1]?.artifacts : undefined);
+    return { ...visit, artifacts, status: valueStatus(showReview ? review.status : visit.status),
+      index, anchor: `visit-${index + 1}`, data };
+  });
   const main = new Set();
   let head = stations.get(definition.entry);
   while (head && !main.has(head.id)) {

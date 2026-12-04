@@ -62,7 +62,7 @@ h4 { margin-bottom: 6px; font-size: .84rem; }
 .status-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 4px; background: #19222a; color: var(--muted); font-size: .76rem; font-weight: 690; white-space: nowrap; }
 .status-pill[data-state='passed'] { color: var(--green); border-color: #3a6155; }
 .status-pill[data-state='running'] { color: var(--blue); border-color: #3a5d75; }
-.status-pill[data-state='waiting'], .status-pill[data-state='setup'] { color: var(--yellow); border-color: #695b3d; }
+.status-pill:is([data-state='waiting'], [data-state='setup'], [data-state='findings'], [data-state='unavailable']) { color: var(--yellow); border-color: #695b3d; }
 .status-pill[data-state='failed'], .status-pill[data-state='interrupted'] { color: var(--red); border-color: #75504e; }
 .hall-panel { overflow: hidden; border-radius: 8px; background: #111317; box-shadow: 0 1px 0 #ffffff17; }
 .hall-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 9px; }
@@ -102,7 +102,7 @@ h4 { margin-bottom: 6px; font-size: .84rem; }
 .station[data-selected='true'] { z-index: 3; }
 .station[data-state='running'] { --signal: #6ed8fc; }
 .station[data-state='passed'] { --signal: #8ae6bb; }
-.station[data-state='waiting'] { --signal: #ffc96a; }
+.station:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable']) { --signal: #ffc96a; }
 .station[data-state='failed'], .station[data-state='interrupted'] { --signal: #fd8f83; }
 .station-shadow { position: absolute; inset: 45px 19px 15px; background: #0a1118; filter: blur(5px); opacity: .7; }
 .machine { position: absolute; width: 110px; height: 77px; top: 0; left: 12px; filter: drop-shadow(0 6px 4px #0e171c8c); transition: transform 180ms ease; }
