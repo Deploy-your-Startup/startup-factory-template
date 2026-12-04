@@ -48,7 +48,8 @@ export function selectIdea(source, slug) {
   const personas = readPersonas(readFileSync(idea, "utf8"));
   const directory = experimentDirectory(slug);
   if (existsSync(directory)) throw new Error(`Experiment already exists: ${directory}`);
-  mkdirSync(directory, { recursive: true });
+  mkdirSync(root, { recursive: true });
+  mkdirSync(directory);
   copyFileSync(idea, join(directory, "idea.md"));
   writeFileSync(join(directory, "experiment.json"), `${JSON.stringify({
     hypothesis: "",

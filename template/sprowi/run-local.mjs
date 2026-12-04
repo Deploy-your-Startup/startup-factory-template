@@ -42,9 +42,12 @@ import {
 // so its own workspace copy of anything must never be what executes.
 const TRUSTED_SCRIPTS = ["lib.mjs", "feedback.mjs", "run-agent.mjs", "run-commands.mjs", "engines"];
 
-export async function runLoop({ projectName, taskDirectory, engineName, model, rounds, publish, checkOnly }) {
+export async function runLoop({
+  projectName, taskDirectory, engineName, model, rounds, publish, checkOnly,
+  configuration, expectedRevision, outputDirectory, onProgress,
+}) {
   const project = resolveProject(projectName);
-  const config = loadConfig(projectName);
+  const config = configuration ?? loadConfig(projectName);
   const configErrors = validateConfig(config);
   if (configErrors.length > 0) {
     throw new Error(`sprowi/projects/${projectName}.json is not usable:\n- ${configErrors.join("\n- ")}`);
@@ -78,6 +81,12 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
   if (!checkOnly && !existsSync(join(taskDirectory, config.inputFiles.task))) {
     throw new Error(`The task directory has no ${config.inputFiles.task}: ${taskDirectory}`);
   }
+  if (expectedRevision) {
+    const revision = run("git", ["rev-parse", "HEAD"], { capture: true }).stdout.trim();
+    if (revision !== expectedRevision) {
+      throw new Error(`${project.name} is at ${revision}; this run requires ${expectedRevision}.`);
+    }
+  }
   run("sbx", ["version"], { capture: true });
   if (!supportsSandboxSkillIsolation()) {
     throw new Error("Installed sbx lacks --skills=off support required by Sprowi's sandbox isolation. Upgrade Docker Sandboxes with `brew upgrade --cask docker/tap/sbx`, then rerun. Do not remove sandboxOptions.skills: off.");
@@ -102,7 +111,7 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
   // --- layout -------------------------------------------------------------
 
   const runIdentifier = `${new Date().toISOString().replaceAll(/[:.]/g, "-")}-${taskName}`;
-  const output = join(hubRoot, "sprowi/runs", projectName, runIdentifier);
+  const output = outputDirectory ?? join(hubRoot, "sprowi/runs", projectName, runIdentifier);
   const temporaryRoot = mkdtempSync(join(tmpdir(), `sprowi-${projectName}-`));
   const workspace = join(temporaryRoot, "workspace");
   const verifiedWorkspace = join(temporaryRoot, "verified");
@@ -146,7 +155,7 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
 
   function restoreBaseline(destination) {
     mkdirSync(destination, { recursive: true });
-    const archive = run("git", ["-c", "core.fsmonitor=false", "archive", "--format=tar", "HEAD"], {
+    const archive = run("git", ["-c", "core.fsmonitor=false", "archive", "--format=tar", expectedRevision ?? "HEAD"], {
       capture: true,
       encoding: null,
     }).stdout;
@@ -298,6 +307,29 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     console.log(`SPROWI_EVENT ${JSON.stringify(event)}`);
   }
 
+  function observeStation(station, round, operation, describe) {
+    if (!onProgress) return operation();
+    const started = performance.now();
+    onProgress({ station, round, phase: "started", at: new Date().toISOString() });
+    const finish = (observation) => onProgress({
+      station,
+      round,
+      phase: "finished",
+      at: new Date().toISOString(),
+      durationMs: Math.round(performance.now() - started),
+      ...observation,
+    });
+    let value;
+    try {
+      value = operation();
+    } catch (error) {
+      finish({ outcome: "failed", details: { reason: error.message } });
+      throw error;
+    }
+    finish(describe(value));
+    return value;
+  }
+
   // The limits cover the whole run: each call gets what the earlier calls left.
   function runEngine(mode, round, extraArguments) {
     const budget = remainingEngine(engine, usages);
@@ -418,7 +450,7 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
   let lastPatch = "";
   try {
     const verifiedBaseline = restoreBaseline(verifiedWorkspace);
-    createSandbox(verifierEnvironment);
+    observeStation("verifier-setup", null, () => createSandbox(verifierEnvironment), () => ({ outcome: "passed" }));
 
     // A check-only run answers the question every real run depends on: do the
     // configured commands pass on an untouched checkout? If they do not, round
@@ -438,9 +470,11 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     const agentBaseline = restoreBaseline(workspace);
     // Before the setup commands, because this is where the engine credential
     // is read: a missing one should cost seconds, not two dependency installs.
-    createSandbox(agentEnvironment, engine.credential.service);
-    runSetup(agentSandbox, workspace);
-    runSetup(verifierSandbox, verifiedWorkspace);
+    observeStation("agent-setup", null, () => createSandbox(agentEnvironment, engine.credential.service), () => ({ outcome: "passed" }));
+    observeStation("project-setup", null, () => {
+      runSetup(agentSandbox, workspace);
+      runSetup(verifierSandbox, verifiedWorkspace);
+    }, () => ({ outcome: "passed" }));
 
     let previousSignature = null;
     // A round with only review findings is publishable. If a later round
@@ -450,7 +484,10 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     for (let round = 1; round <= maxRounds; round += 1) {
       result.rounds = round;
       emit({ type: "round", round, maxRounds });
-      const implement = runEngine("implement", round, round > 1 ? ["--feedback", feedbackPath] : []);
+      const implement = observeStation("implement", round,
+        () => runEngine("implement", round, round > 1 ? ["--feedback", feedbackPath] : []),
+        (call) => call.ok ? { outcome: "passed" } : { outcome: "failed", details: { reason: call.reason } },
+      );
       if (!implement.ok) {
         result.reason = implement.reason;
         break;
@@ -458,17 +495,23 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
 
       const patch = capturePatch(workspace, agentBaseline);
       lastPatch = patch;
-      const policyErrors = validatePatch(config, patch).errors;
-      const checkFailure = policyErrors.length === 0 ? verifyCandidate(patch, verifiedBaseline) : null;
-      let problems = policyErrors.length
-        ? { patchErrors: policyErrors }
-        : checkFailure
-          ? { checkFailure }
-          : null;
+      let problems = observeStation("verify", round, () => {
+        const policyErrors = validatePatch(config, patch).errors;
+        if (policyErrors.length) return { patchErrors: policyErrors };
+        const checkFailure = verifyCandidate(patch, verifiedBaseline);
+        return checkFailure ? { checkFailure } : null;
+      }, (failure) => failure
+        ? { outcome: "failed", details: failure }
+        : { outcome: "passed", details: { checks: Object.keys(config.acceptanceCommands) } },
+      );
 
       if (!problems) {
         emit({ type: "checks-passed", round, maxRounds });
-        const review = reviewCandidate(round, patch, agentBaseline);
+        const review = observeStation("review", round, () => reviewCandidate(round, patch, agentBaseline), (verdict) => {
+          if (!reviewEnabled) return { outcome: "skipped" };
+          if (!verdict) return { outcome: "unavailable", details: { reason: "The review produced no usable verdict." } };
+          return verdict.pass ? { outcome: "passed" } : { outcome: "findings", details: { findings: verdict.findings } };
+        });
         result.review = review;
         if (!review || review.pass) result.problems = null;
         if (!review) {
@@ -499,8 +542,10 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
         result.reason = `Still failing ${summary} after ${maxRounds} rounds.`;
         break;
       }
-      emit({ type: "retry", round, maxRounds, summary });
-      writeFileSync(feedbackPath, feedbackDocument(round, maxRounds, problems));
+      observeStation("rework", round, () => {
+        emit({ type: "retry", round, maxRounds, summary });
+        writeFileSync(feedbackPath, feedbackDocument(round, maxRounds, problems));
+      }, () => ({ outcome: "retry", details: { summary } }));
     }
 
     if (result.status === "failed" && lastVerified) {

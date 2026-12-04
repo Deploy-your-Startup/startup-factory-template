@@ -28,6 +28,7 @@ const USAGE = `Sprowi · your startup companion
   scripts/sprowi.sh select <idea.md> <slug>    select an idea and create its experiment plan
   scripts/sprowi.sh evaluate <slug>           evaluate the recorded KPI against the plan
   scripts/sprowi.sh run  <project> <task>       run the loop
+  scripts/sprowi.sh factory open               see the production line and its runs
   scripts/sprowi.sh check <project>             run the configured checks on an untouched checkout
   scripts/sprowi.sh ls   [project]              list configured projects and their tasks
   scripts/sprowi.sh doctor [--engine <name>]    check the machine before a run
@@ -234,7 +235,10 @@ function doctor(engineName) {
 // --- dispatch -------------------------------------------------------------
 
 try {
-  if (command === "discover") {
+  if (command === "factory") {
+    const { factoryCommand } = await import("./factory.mjs");
+    await factoryCommand(rest);
+  } else if (command === "discover") {
     const { discoveryCommand } = await import("./discovery.mjs");
     await discoveryCommand(rest);
   } else if (command === "init") {

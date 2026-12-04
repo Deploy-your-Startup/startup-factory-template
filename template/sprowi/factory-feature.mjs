@@ -1,0 +1,197 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveProject, validateConfig } from "./lib.mjs";
+import { loadFactoryYaml, parseFactoryYaml } from "./factory-definition.mjs";
+
+const interfaceFile = "startup-interface.yaml";
+const projectId = /^[a-z0-9][a-z0-9-]{0,80}$/;
+const taskId = /^[a-z0-9][a-z0-9-]{0,100}$/;
+const identifiers = /^(setup|checks)\.[a-z][a-z0-9.-]{0,60}$/;
+const digest = (content) => createHash("sha256").update(content).digest("hex");
+
+function git(directory, args) {
+  return execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", maxBuffer: 512_000, stdio: ["ignore", "pipe", "pipe"] });
+}
+
+function readBlob(project, path, required = true) {
+  const match = git(project.path, ["ls-tree", project.revision, "--", path]);
+  if (!match && !required) return null;
+  if (!/^100(?:644|755) blob /.test(match)) {
+    throw new Error(project.name + ": expected " + path + " as a regular file at " + project.revision.slice(0, 12) + ".");
+  }
+  return git(project.path, ["show", project.revision + ":" + path]);
+}
+
+function readStartupInterface(project) {
+  const yaml = readBlob(project, interfaceFile, false);
+  if (yaml === null && existsSync(join(project.path, interfaceFile))) {
+    throw new Error("Commit " + interfaceFile + " before asking the Factory to resolve it.");
+  }
+  if (yaml === null) return null;
+  const definition = parseFactoryYaml(yaml, interfaceFile);
+  if (definition?.version !== 1 || Object.keys(definition).some((key) => !["version", "resources", "actions"].includes(key))) {
+    throw new Error(interfaceFile + ": expected version 1 with resources and actions.");
+  }
+
+  const resources = Object.create(null);
+  for (const [id, resource] of Object.entries(definition.resources ?? {})) {
+    const path = resource?.path;
+    if (typeof path !== "string" || !isSafeRepositoryPath(path) || !/^[a-zA-Z0-9_./-]+\.md$/.test(path) || path.split("/").includes(".")) {
+      throw new Error(interfaceFile + ": " + id + " needs a repository-relative Markdown path.");
+    }
+    const content = readBlob(project, path);
+    if (!content.trim()) throw new Error(interfaceFile + ": " + id + " is empty.");
+    resources[id] = { path, content };
+  }
+  if (!Object.hasOwn(resources, "testing.review-policy")) {
+    throw new Error(interfaceFile + ": missing resource testing.review-policy for feature.prepare.");
+  }
+
+  const setupCommands = {};
+  const acceptanceCommands = {};
+  for (const [id, action] of Object.entries(definition.actions ?? {})) {
+    if (!identifiers.test(id) || !Array.isArray(action?.argv) || !action.argv.length ||
+      action.argv.some((argument) => typeof argument !== "string" || !argument.trim() || argument.includes("\0"))) {
+      throw new Error(interfaceFile + ": " + id + " must be a setup.* or checks.* action with a non-empty argv list.");
+    }
+    const commands = id.startsWith("setup.") ? setupCommands : acceptanceCommands;
+    commands[id] = action.argv;
+  }
+  if (!Object.keys(acceptanceCommands).length) throw new Error(interfaceFile + ": add a checks.* action for sprowi.feature.");
+  return { resources, setupCommands, acceptanceCommands };
+}
+
+function configuration(project, manifest) {
+  const defaults = readJson(join(hubRoot, "sprowi/config.default.json"));
+  const profile = join(hubRoot, "sprowi/projects", project.name + ".json");
+  if (!manifest && !existsSync(profile)) {
+    throw new Error(project.name + ": add " + interfaceFile + " to enable Factory feature runs.");
+  }
+  const config = mergeConfig(defaults, existsSync(profile) ? readJson(profile) : {});
+  if (manifest) {
+    config.setupCommands = manifest.setupCommands;
+    config.acceptanceCommands = manifest.acceptanceCommands;
+  }
+  config.protectedPaths = [...new Set([...defaults.protectedPaths, ...config.protectedPaths, interfaceFile, "factory.yaml"])];
+  const errors = validateConfig(config);
+  if (errors.length) throw new Error(errors.join("\n"));
+  const inputNames = Object.values(config.inputFiles);
+  if (config.inputFiles.task !== "task.md" || new Set(inputNames).size !== inputNames.length || inputNames.includes("review.md") || inputNames.some((name) =>
+    typeof name !== "string" || !isSafeRepositoryPath(name) || basename(name) !== name || !name.endsWith(".md"))) {
+    throw new Error("Factory feature runs need task.md and flat Markdown input files.");
+  }
+  return config;
+}
+
+function checkout(projectName) {
+  if (!projectId.test(projectName) || projectName === "startup-factory" || projectName === basename(hubRoot)) {
+    throw new Error("Select a registered startup with --for.");
+  }
+  const project = resolveProject(projectName);
+  const top = git(project.path, ["rev-parse", "--show-toplevel"]).trim();
+  if (realpathSync(top) !== realpathSync(project.path)) throw new Error(project.name + ": expected an independent Git checkout.");
+  return { ...project, revision: git(project.path, ["rev-parse", "HEAD"]).trim() };
+}
+
+export function readStartupPlaybook(name) {
+  const project = checkout(name);
+  const source = readBlob(project, "factory.yaml", false);
+  const configured = readBlob(project, interfaceFile, false) !== null || existsSync(join(hubRoot, "sprowi/projects", name + ".json"));
+  return { factory: source === null ? null : loadFactoryYaml(source, name + "/factory.yaml"), revision: project.revision, configured };
+}
+
+function writePrivate(path, content) {
+  writeFileSync(path, content, { mode: 0o600, flag: "wx" });
+}
+
+function briefDigest(directory, filenames) {
+  const files = filenames.map((name) => [name, digest(readFileSync(join(directory, name)))]);
+  return digest(JSON.stringify(files));
+}
+
+export function prepareFeature(options, directory) {
+  if (!taskId.test(options.task ?? "")) throw new Error("Choose a Sprowi task with --task <task>.");
+  const project = checkout(options.for ?? "");
+  if (options.startupRevision && project.revision !== options.startupRevision) {
+    throw new Error("The startup revision changed while the Factory was opening its playbook.");
+  }
+  if (git(project.path, ["status", "--porcelain", "--untracked-files=all"])) {
+    throw new Error(project.name + ": use a clean checkout before preparing a Factory run.");
+  }
+  const manifest = readStartupInterface(project);
+  const config = configuration(project, manifest);
+  const source = join(hubRoot, "sprowi/tasks", project.name, options.task);
+  const target = join(directory, "brief");
+  mkdirSync(target, { mode: 0o700 });
+  const copied = [];
+  const product = manifest?.resources["product.context"];
+  for (const name of Object.values(config.inputFiles)) {
+    const path = join(source, name);
+    const needsProduct = name === config.inputFiles.loop && product;
+    const present = existsSync(path);
+    if (!present && name !== "task.md" && !needsProduct) continue;
+    if ((present && !lstatSync(path).isFile()) || (!present && name === "task.md")) throw new Error("Missing brief file " + path + ".");
+    const content = present ? readFileSync(path, "utf8") : "";
+    const guidance = needsProduct ? "\n\n## Startup product context\n\n" + product.content.trim() + "\n" : "";
+    writePrivate(join(target, name), content + guidance);
+    copied.push(name);
+  }
+
+  const review = [
+    join(source, "review.md"),
+    join(hubRoot, "sprowi/projects", project.name + ".review.md"),
+    join(hubRoot, "sprowi/review.default.md"),
+  ].find((path) => existsSync(path) && lstatSync(path).isFile());
+  const policy = manifest?.resources["testing.review-policy"];
+  const reviewText = review ? readFileSync(review, "utf8") : "";
+  const policyText = policy ? "\n\n## Startup testing policy\n\n" + policy.content.trim() + "\n" : "";
+  if (reviewText || policyText) {
+    writePrivate(join(target, "review.md"), reviewText + policyText);
+    copied.push("review.md");
+  }
+  const inputNames = copied.sort();
+  const heading = /^# (.+)$/m.exec(readFileSync(join(target, "task.md"), "utf8"))?.[1];
+  const sources = policy ? interfaceFile + " · " + policy.path : "legacy Sprowi project profile";
+  return {
+    project: project.name, revision: project.revision, task: options.task, title: heading?.slice(0, 120) ?? options.task,
+    provenance: project.name + " · " + project.revision.slice(0, 12) + " · " + sources +
+      " · checks: " + Object.keys(config.acceptanceCommands).join(", "),
+    engine: options.engine, model: options.model,
+    configDigest: digest(JSON.stringify(config)),
+    inputNames,
+    briefDigest: briefDigest(target, inputNames),
+  };
+}
+
+export async function buildFeature(brief, directory, { rounds, onProgress }) {
+  const project = checkout(brief.project);
+  if (project.revision !== brief.revision) {
+    throw new Error("The startup revision changed after this brief was prepared. Prepare a new run for approval.");
+  }
+  const config = configuration(project, readStartupInterface(project));
+  const taskDirectory = join(directory, "brief");
+  if (digest(JSON.stringify(config)) !== brief.configDigest || briefDigest(taskDirectory, brief.inputNames) !== brief.briefDigest) {
+    throw new Error("The pinned brief or checks changed. Prepare a new run for approval.");
+  }
+  const { runLoop } = await import("./run-local.mjs");
+  let reviewedRound;
+  const progress = (event) => {
+    if (event.station === "review" && event.phase === "finished" && event.outcome === "passed") reviewedRound = event.round;
+    onProgress(event);
+  };
+  const outputDirectory = join(directory, "implementation");
+  const result = await runLoop({
+    projectName: project.name, taskDirectory, rounds, onProgress: progress, outputDirectory,
+    engineName: brief.engine, model: brief.model, publish: false,
+    configuration: config, expectedRevision: project.revision,
+  });
+  const passed = result.status === "verified" && reviewedRound === result.rounds && readFileSync(join(outputDirectory, "result.patch")).length > 0;
+  const detail = passed ? "Project checks and review passed." : result.reason ??
+    (result.review?.pass === true ? "The verified result contains no change." : "A passing review is required for handoff.");
+  return { passed, detail, artifacts: [
+    { label: "Sprowi result", path: "implementation/result.json" },
+    { label: "Usage", path: "implementation/usage.json" },
+  ] };
+}
