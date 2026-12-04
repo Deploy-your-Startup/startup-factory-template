@@ -148,36 +148,6 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .knob strong { color: var(--text); font-size: .88rem; }
 .knob code { margin-top: auto; padding-top: 6px; color: #aeb8b3; background: none; font-size: .66rem; }
 .knob-note { margin-top: 8px; color: var(--muted); font-size: .74rem; }
-.sprowi-guide { position: absolute; z-index: 5; left: var(--x); top: var(--y); width: var(--sw); aspect-ratio: 64 / 118; transform: translate(-50%, -94.9%); pointer-events: none; transition: left 620ms cubic-bezier(.22,.74,.24,1), top 620ms cubic-bezier(.22,.74,.24,1); }
-.sprowi-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.sprowi .sp-shadow { fill: #0b0c0d; opacity: .55; }
-.sprowi .sp-leg { fill: none; stroke: #3b3e43; stroke-width: 6; stroke-linecap: round; }
-.sprowi .sp-boot { fill: none; stroke: #26282b; stroke-width: 4.5; stroke-linecap: round; }
-.sprowi .sp-arm { fill: none; stroke: #8b9098; stroke-width: 5.5; stroke-linecap: round; }
-.sprowi .sp-hand { fill: #e3d6c3; }
-.sprowi .sp-board { fill: #b7bdc5; } .sprowi .sp-clip { fill: #5a5e64; } .sprowi .sp-lines { fill: none; stroke: #727780; stroke-width: 1.4; stroke-linecap: round; }
-.sprowi .sp-body { fill: #8b9098; }
-.sprowi .sp-vest { fill: #d0a35e; } .sprowi .sp-stripe { fill: none; stroke: #eceef0; stroke-width: 2.2; }
-.sprowi .sp-head { fill: #e3d6c3; }
-.sprowi .sp-eye { fill: #2a2c30; } .sprowi .sp-smile { fill: none; stroke: #2a2c30; stroke-width: 1.6; stroke-linecap: round; }
-.sprowi .sp-helmet, .sprowi .sp-brim { fill: #eceef0; stroke: #b1b5b9; stroke-width: 1; }
-.sprowi .sp-stem { fill: none; stroke: #7fa36b; stroke-width: 2; stroke-linecap: round; }
-.sprowi .sp-leaf { fill: #8fb27a; } .sprowi .sp-leaf-r { fill: #a6c48f; }
-.sprowi .sp-bubble { fill: #eceef0; stroke: #b1b5b9; stroke-width: 1; } .sprowi .sp-mark { fill: #2a2c30; font: 700 13px var(--mono); }
-.sprowi .sp-figure { transform-box: fill-box; transform-origin: 50% 100%; animation: sp-breathe 3.2s ease-in-out infinite; }
-.sprowi .sp-wave { transform-box: fill-box; transform-origin: 0 0; }
-.sprowi .sp-leaf { transform-box: fill-box; transform-origin: 100% 100%; animation: sp-leaf 4s ease-in-out infinite; }
-.sprowi .sp-leaf-r { transform-origin: 0 100%; animation-delay: -2s; }
-.sprowi:not([data-pose='ask']) .sp-ask { display: none; }
-.sprowi[data-pose='ask'] .sp-ask { animation: sp-hop 1.6s ease-in-out infinite; }
-.sprowi[data-pose='wave'] .sp-wave { transform: rotate(-150deg); animation: sp-wave .9s ease-in-out infinite alternate; }
-.sprowi[data-pose='busy'] .sp-figure { animation: sp-busy .5s ease-in-out infinite alternate; }
-.sprowi[data-pose='busy'] .sp-wave { transform: rotate(-70deg); }
-@keyframes sp-breathe { 50% { transform: scaleY(1.02); } }
-@keyframes sp-busy { to { transform: translateY(-2.5px); } }
-@keyframes sp-wave { from { transform: rotate(-165deg); } to { transform: rotate(-120deg); } }
-@keyframes sp-leaf { 50% { transform: rotate(-8deg); } }
-@keyframes sp-hop { 50% { transform: translateY(-3px); } }
 .campus-stage { margin-top: 18px; }
 .campus-stage .campus { margin-top: 0; }
 .hall-viewport .hall-canvas { width: min(100%, calc(min(560px, 70vh) * var(--scene-aspect, 1.6))); margin-inline: auto; overflow: visible; }
@@ -314,6 +284,20 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .portfolio h2 { margin-top: 21px; color: #b7c8dd; font-size: 1.2rem; }
 .campus { --g: var(--green); --y: var(--yellow); --r: var(--red); --b: #aeb8b3; margin-top: 18px; padding: 18px 12px 8px; border-radius: 12px; background: #131415; }
 .campus-svg { position: static; display: block; width: min(100%, calc(min(560px, 72vh) * 1.9)); height: auto; margin-inline: auto; }
+.sprowi-floor { opacity: .76; pointer-events: none; }
+.sprowi-floor .sp-shadow { fill: #0b0c0d; opacity: .55; }
+.sprowi-floor .sp-leg { fill: none; stroke: #3b3e43; stroke-width: 6; stroke-linecap: round; }
+.sprowi-floor .sp-boot { fill: none; stroke: #26282b; stroke-width: 4.5; stroke-linecap: round; }
+.sprowi-floor .sp-arm { fill: none; stroke: #8b9098; stroke-width: 5.5; stroke-linecap: round; }
+.sprowi-floor .sp-hand { fill: #e3d6c3; }
+.sprowi-floor .sp-board { fill: #b7bdc5; } .sprowi-floor .sp-clip { fill: #5a5e64; } .sprowi-floor .sp-lines { fill: none; stroke: #727780; stroke-width: 1.4; stroke-linecap: round; }
+.sprowi-floor .sp-body { fill: #8b9098; }
+.sprowi-floor .sp-vest { fill: #d0a35e; } .sprowi-floor .sp-stripe { fill: none; stroke: #eceef0; stroke-width: 2.2; }
+.sprowi-floor .sp-head { fill: #e3d6c3; }
+.sprowi-floor .sp-eye { fill: #2a2c30; } .sprowi-floor .sp-smile { fill: none; stroke: #2a2c30; stroke-width: 1.6; stroke-linecap: round; }
+.sprowi-floor .sp-helmet, .sprowi-floor .sp-brim { fill: #eceef0; stroke: #b1b5b9; stroke-width: 1; }
+.sprowi-floor .sp-stem { fill: none; stroke: #7fa36b; stroke-width: 2; stroke-linecap: round; }
+.sprowi-floor .sp-leaf { fill: #8fb27a; } .sprowi-floor .sp-leaf-r { fill: #a6c48f; }
 .campus-svg .floor-path { fill: none; stroke: #474a50; stroke-width: 1.4; stroke-dasharray: 3 6; stroke-linecap: round; }
 .campus-svg .floor-sub { font: 600 8.5px var(--mono); letter-spacing: .1em; fill: #7d8187; text-transform: uppercase; }
 .campus-plot:is(:hover, :focus-visible) .plate { opacity: 1; }

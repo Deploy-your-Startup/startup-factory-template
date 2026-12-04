@@ -131,9 +131,8 @@ function renderHall(scene, run, summary) {
       return station && { href: hrefOf(station), index: station.index };
     },
   });
-  const pose = launch ? 'wave' : current?.status === 'waiting' ? 'ask' : current?.status === 'running' ? 'busy' : 'idle';
   const hall = renderHallScene(scene, {
-    html, selected: pallet, pose, workpiece: current?.workpiece ?? 'plan', flight: launch,
+    html, selected: pallet, workpiece: current?.workpiece ?? 'plan', flight: launch,
     live: run.status === 'running', name: run.name,
     labelOf: station => station.label ?? station.id,
     shortOf: station => floorLabels[station.uses] ?? station.label ?? station.id,
@@ -257,7 +256,6 @@ const script = `(() => {
   const visits = [...root.querySelectorAll('[data-visit]')];
   const panels = [...root.querySelectorAll('.inspector-card')];
   const pallet = root.querySelector('[data-pallet]');
-  const leader = root.querySelector('[data-sprowi]');
   const camera = root.querySelector('[data-hall-camera]');
   const refresh = root.querySelector('[data-action="refresh"]');
   const controls = root.querySelector('[data-replay]');
@@ -344,14 +342,6 @@ const script = `(() => {
       pallet.style.setProperty('--y', currentSite.style.getPropertyValue('--y'));
       pallet.dataset.flight = String(index === visits.length - 1 && root.dataset.launch === 'true');
       pallet.dataset.workpiece = visits[index]?.dataset.workpiece ?? 'plan';
-    }
-    if (leader && currentSite) {
-      // Sprowi walks along with the work and reacts to where it stands.
-      leader.style.setProperty('--x', currentSite.style.getPropertyValue('--gx'));
-      leader.style.setProperty('--y', currentSite.style.getPropertyValue('--gy'));
-      const status = visits[index]?.dataset.status;
-      const launched = index === visits.length - 1 && root.dataset.launch === 'true';
-      leader.querySelector('.sprowi').dataset.pose = launched ? 'wave' : status === 'waiting' ? 'ask' : status === 'running' ? 'busy' : 'idle';
     }
     const previous = controls?.querySelector('[data-action="previous"]');
     const next = controls?.querySelector('[data-action="next"]');

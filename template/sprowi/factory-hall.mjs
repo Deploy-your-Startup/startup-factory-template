@@ -43,7 +43,7 @@ const crewMarks = {
 };
 crewMarks.pair = (x, y) => crewMarks.human(x - 4, y) + crewMarks.ai(x + 11, y - 14);
 
-function block(station, X, Y, small, { html, label, short, state, selected, href, position, guide }) {
+function block(station, X, Y, small, { html, label, short, state, selected, href, position }) {
   const pad = station.role === 'handoff';
   const w = small ? 54 : 68, d = small ? 40 : 50, h = pad ? 6 : small ? 18 : 26;
   const [px, py] = iso(X + w / 2 - 5, Y - d / 2 + 5, h);
@@ -53,7 +53,7 @@ function block(station, X, Y, small, { html, label, short, state, selected, href
     const [a, b] = iso(X - 26, Y - 20, h);
     return `<path class="pole" d="M${n(a)} ${n(b)}v-74 M${n(a)} ${n(b - 66)}h16 M${n(a)} ${n(b - 42)}h12 M${n(a)} ${n(b - 18)}h12"/>`;
   })() : '';
-  return `<a class="hall-station${small ? ' branch' : ''}" data-site="${station.index}" data-role="${station.role}" data-label="${html(label)}" data-state="${state}" data-selected="${selected}" href="${href}" aria-label="${html(label)}" style="${position};${guide}">
+  return `<a class="hall-station${small ? ' branch' : ''}" data-site="${station.index}" data-role="${station.role}" data-label="${html(label)}" data-state="${state}" data-selected="${selected}" href="${href}" aria-label="${html(label)}" style="${position}">
     <title>${html(label)}</title>
     <ellipse class="glow" cx="${n(gx)}" cy="${n(gy + 6)}" rx="${small ? 70 : 90}" ry="${small ? 36 : 46}"/>
     <polygon class="plate" points="${P([[X - w / 2 - 10, Y - d / 2 - 10], [X + w / 2 + 10, Y - d / 2 - 10], [X + w / 2 + 10, Y + d / 2 + 10], [X - w / 2 - 10, Y + d / 2 + 10]])}"/>
@@ -72,35 +72,23 @@ const SIL = 'M0 -64C7 -56 10 -49 10 -44L10 -24L19 -6L10 -10L8 -4L-8 -4L-10 -10L-
 const RS = 1.9;
 const ROCKET_BOX = { x: -46, y: -150, w: 92, h: 168 };
 
-// Sprowi, the Factory's startup leader: hard hat with a sprout, safety vest and
-// clipboard. Feet stand at the origin; poses are idle, busy, ask and wave.
-const SPROWI_BOX = { x: -32, y: -112, w: 64, h: 118 };
-
 function sprowiFigure() {
   return `<ellipse class="sp-shadow" cx="0" cy="0" rx="15" ry="5"/>
-    <g class="sp-figure">
-      <path class="sp-leg" d="M-6 -3V-19M6 -3V-19"/>
-      <path class="sp-boot" d="M-10 -1h8M2 -1h8"/>
-      <g transform="translate(-11 -42)"><path class="sp-arm sp-hold" d="M0 0L-6 14"/></g>
-      <g class="sp-clipboard"><rect class="sp-board" x="-25" y="-36" width="15" height="19" rx="2"/><rect class="sp-clip" x="-20.5" y="-38" width="6" height="3.5" rx="1"/>
-        <path class="sp-lines" d="M-22 -30h9M-22 -26h9M-22 -22h6"/></g>
-      <path class="sp-body" d="M-12 -18Q-13 -45 0 -47Q13 -45 12 -18Z"/>
-      <path class="sp-vest" d="M-12 -18L-11.5 -38L-5 -45.5L-3 -18ZM12 -18L11.5 -38L5 -45.5L3 -18Z"/>
-      <path class="sp-stripe" d="M-11.8 -28H-3.4M3.4 -28H11.8"/>
-      <g transform="translate(11 -42)"><g class="sp-wave"><path class="sp-arm" d="M0 0L7 13"/><circle class="sp-hand" cx="7.4" cy="13.8" r="3.2"/></g></g>
-      <circle class="sp-head" cx="0" cy="-60" r="12"/>
-      <circle class="sp-eye" cx="-4.2" cy="-59.5" r="1.7"/><circle class="sp-eye" cx="4.2" cy="-59.5" r="1.7"/>
-      <path class="sp-smile" d="M-4 -54.5Q0 -51.5 4 -54.5"/>
-      <path class="sp-helmet" d="M-12.5 -64.5A12.5 12 0 0 1 12.5 -64.5Z"/><rect class="sp-brim" x="-15.5" y="-66" width="31" height="3.6" rx="1.8"/>
-      <path class="sp-stem" d="M0 -76.5V-85"/>
-      <path class="sp-leaf" d="M0 -82Q-9 -89 -11 -80Q-4 -77 0 -82Z"/><path class="sp-leaf sp-leaf-r" d="M0 -84.5Q6 -94 11 -88Q6 -82.5 0 -84.5Z"/>
-    </g>
-    <g class="sp-ask"><path class="sp-bubble" d="M8 -104h20a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-12l-5 5v-5h-3a4 4 0 0 1 -4 -4v-12a4 4 0 0 1 4 -4Z"/>
-      <text class="sp-mark" x="18" y="-89" text-anchor="middle">?</text></g>`;
-}
-
-export function sprowiMark(pose) {
-  return `<svg class="sprowi-svg" viewBox="${SPROWI_BOX.x} ${SPROWI_BOX.y} ${SPROWI_BOX.w} ${SPROWI_BOX.h}" aria-hidden="true" focusable="false"><g class="sprowi" data-pose="${pose}">${sprowiFigure()}</g></svg>`;
+    <path class="sp-leg" d="M-6 -3V-19M6 -3V-19"/>
+    <path class="sp-boot" d="M-10 -1h8M2 -1h8"/>
+    <path class="sp-arm" d="M-11 -42l-6 14"/>
+    <rect class="sp-board" x="-25" y="-36" width="15" height="19" rx="2"/><rect class="sp-clip" x="-20.5" y="-38" width="6" height="3.5" rx="1"/>
+    <path class="sp-lines" d="M-22 -30h9M-22 -26h9M-22 -22h6"/>
+    <path class="sp-body" d="M-12 -18Q-13 -45 0 -47Q13 -45 12 -18Z"/>
+    <path class="sp-vest" d="M-12 -18L-11.5 -38L-5 -45.5L-3 -18ZM12 -18L11.5 -38L5 -45.5L3 -18Z"/>
+    <path class="sp-stripe" d="M-11.8 -28H-3.4M3.4 -28H11.8"/>
+    <path class="sp-arm" d="M11 -42l7 13"/><circle class="sp-hand" cx="18.4" cy="-28.2" r="3.2"/>
+    <circle class="sp-head" cx="0" cy="-60" r="12"/>
+    <circle class="sp-eye" cx="-4.2" cy="-59.5" r="1.7"/><circle class="sp-eye" cx="4.2" cy="-59.5" r="1.7"/>
+    <path class="sp-smile" d="M-4 -54.5Q0 -51.5 4 -54.5"/>
+    <path class="sp-helmet" d="M-12.5 -64.5A12.5 12 0 0 1 12.5 -64.5Z"/><rect class="sp-brim" x="-15.5" y="-66" width="31" height="3.6" rx="1.8"/>
+    <path class="sp-stem" d="M0 -76.5V-85"/>
+    <path class="sp-leaf" d="M0 -82Q-9 -89 -11 -80Q-4 -77 0 -82Z"/><path class="sp-leaf-r" d="M0 -84.5Q6 -94 11 -88Q6 -82.5 0 -84.5Z"/>`;
 }
 
 function rocket() {
@@ -122,7 +110,7 @@ function rocket() {
 
 // Short names on the floor start right of the station and floor paths leave the
 // belt right after them, as in the Gobbo hall.
-export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, selected, hrefOf, workpiece, flight, live, name, pose = 'idle' }) {
+export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, selected, hrefOf, workpiece, flight, live, name }) {
   const route = scene.spine.length ? scene.spine : [scene.entry];
   const onRoute = new Set(route.map(station => station.id));
   const branches = [...scene.stations.values()].filter(station => !onRoute.has(station.id));
@@ -181,14 +169,10 @@ export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, select
   const percent = ([x, y]) => `--x:${((x - left) / width * 100).toFixed(3)}%;--y:${((y - top) / height * 100).toFixed(3)}%`;
   const anchor = station => positions.has(station.id)
     ? iso(positions.get(station.id), 12, 2) : iso(branchX.get(station.id), BRANCH_Y - 15, 2);
-  // Sprowi stands on the floor in front of the belt, to the right of a station.
-  const guideSpot = station => positions.has(station.id)
-    ? iso(positions.get(station.id) + 66, 46, 0) : iso(branchX.get(station.id) + 52, BRANCH_Y + 30, 0);
-  const guidePercent = station => percent(guideSpot(station)).replace('--x', '--gx').replace('--y', '--gy');
   const stationMarks = [...route, ...branches].map(station => block(station,
     positions.get(station.id) ?? branchX.get(station.id), positions.has(station.id) ? -44 : BRANCH_Y, !positions.has(station.id), {
       html, label: labelOf(station), short: shortOf(station), state: stateOf(station), selected: station === selected,
-      href: hrefOf(station), position: percent(anchor(station)), guide: guidePercent(station),
+      href: hrefOf(station), position: percent(anchor(station)),
     })).join('');
   const pallet = selected ?? route[0];
 
@@ -208,8 +192,7 @@ export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, select
       <text class="small" x="${n(hx)}" y="${n(hy + 56)}" text-anchor="middle">${html(String(name ?? '').toUpperCase().slice(0, 34))}</text></g></g>
   </svg>`;
   const palletMark = `<div class="pallet" aria-hidden="true" data-pallet data-flight="${flight}" data-workpiece="${workpiece}" style="${percent(anchor(pallet))};--w:${(ROCKET_BOX.w / width * 100).toFixed(3)}%">${rocket()}</div>`;
-  const leader = `<div class="sprowi-guide" aria-hidden="true" data-sprowi style="${percent(guideSpot(pallet))};--sw:${(SPROWI_BOX.w / width * 100).toFixed(3)}%">${sprowiMark(pose)}</div>`;
-  return { markup: svg + palletMark + leader, ratio: `${n(width)}/${n(height)}`, aspect: (width / height).toFixed(4) };
+  return { markup: svg + palletMark, ratio: `${n(width)}/${n(height)}`, aspect: (width / height).toFixed(4) };
 }
 
 // A small steaming works: a sawtooth hall with two chimneys and, in front of
@@ -252,9 +235,6 @@ function miniFactory(stations) {
 // along the line in a hall. Each works links into its hall and carries its
 // name painted on the floor in front of it.
 export function renderFactoryFloor(workshops, { html, title }) {
-  // Sprowi greets the owner, works along with a running line or asks when one waits.
-  const states = new Set(workshops.map(workshop => workshop.status));
-  const leaderPose = states.has('running') ? 'busy' : states.has('waiting') ? 'ask' : 'wave';
   const S = 0.62;           // works are drawn at this scale on the floor
   const SPACING = 210;       // floor units between neighbouring works
   const ROWS = [-150, 64];   // behind and in front of the belt
@@ -294,7 +274,7 @@ export function renderFactoryFloor(workshops, { html, title }) {
     ${box(-60, lastX + 180, BELT[0], BELT[1], 0, 3, ['belt-t', 'belt-s', 'belt-s'])}
     <polyline class="belt-base" points="${P([[-60, (BELT[0] + BELT[1]) / 2, 3], [lastX + 180, (BELT[0] + BELT[1]) / 2, 3]])}"/></g>
     ${plots}
-    <g class="sprowi-floor" aria-hidden="true" transform="translate(${iso(-58, 2, 3).map(n).join(' ')})"><g class="sprowi" data-pose="${leaderPose}">${sprowiFigure()}</g></g>
+    <g class="sprowi-floor" aria-hidden="true" transform="translate(${iso(L + 28, Fr - 24).map(n).join(' ')}) scale(0.56)">${sprowiFigure()}</g>
     <g class="sign" aria-hidden="true"><path class="pole" d="M${n(bx)} ${n(by)}V${n(ay)} L${n(hx)} ${n(hy)}"/>
       <g class="swing" style="transform-origin:${n(hx)}px ${n(hy)}px"><path class="chain" d="M${n(hx)} ${n(hy)}L${n(hx - 80)} ${n(hy + 18)}M${n(hx)} ${n(hy)}L${n(hx + 80)} ${n(hy + 18)}"/>
       <rect x="${n(hx - 104)}" y="${n(hy + 18)}" width="208" height="48" rx="4"/>

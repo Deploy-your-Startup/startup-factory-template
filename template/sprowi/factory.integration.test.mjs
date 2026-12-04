@@ -83,9 +83,7 @@ test("GIVEN Discovery auto-publishes WHEN the Factory runs it THEN ranked propos
   assert.equal(run.visits.at(-1).status, "waiting");
   assert.match(html, /<h2\b[^>]*>Factory hall<\/h2>/);
   assert.match(html, /Choose an idea to continue/);
-  // Sprowi, the startup leader, waits beside the station that needs the owner and stays out of the accessibility tree.
-  assert.match(html, /<div class="sprowi-guide" aria-hidden="true" data-sprowi style="--x:[\d.]+%;--y:[\d.]+%;--sw:[\d.]+%"><svg class="sprowi-svg"[^>]*aria-hidden="true"[^>]*><g class="sprowi" data-pose="ask">/);
-  assert.match(html, /data-site="\d+"[^>]*style="--x:[\d.]+%;--y:[\d.]+%;--gx:[\d.]+%;--gy:[\d.]+%"/);
+  assert.doesNotMatch(html, /<(?:div|g) class="sprowi[^"]*"/, "The Discovery hall leaves the floor clear.");
   assert.match(html, /Build and review ideas/);
   assert.match(html, /href="#visit-1"/);
 
@@ -111,8 +109,10 @@ test("GIVEN Discovery auto-publishes WHEN the Factory runs it THEN ranked propos
   assert.equal(open.status, 0, open.stdout + open.stderr);
   const index = join(f.runs, "index.html");
   assert.ok(open.stdout.includes(index), open.stdout);
-  assert.ok(readFileSync(index, "utf8").includes(`${run.id}/report.html`), "The Factory index links the recorded run.");
-  assert.match(readFileSync(index, "utf8"), /<g class="sprowi-floor" aria-hidden="true"[^>]*><g class="sprowi" data-pose="ask">/);
+  const overview = readFileSync(index, "utf8");
+  assert.ok(overview.includes(`${run.id}/report.html`), "The Factory index links the recorded run.");
+  assert.equal(overview.match(/<(?:div|g) class="sprowi[^"]*"/g)?.length, 1, "Only the overview has a single Sprowi figure.");
+  assert.match(overview, /<g class="sprowi-floor" aria-hidden="true" transform="translate\([^)]*\) scale\(0\.56\)">/);
 
   const experiment = join(f.factory, "sprowi/experiments/shortcut-probe");
   const invalid = await f.command("select", run.id, "../other.md", "shortcut-probe");
@@ -374,6 +374,7 @@ test("GIVEN a committed startup factory and interface WHEN the owner approves TH
   const workshop = readFileSync(join(f.runs, "workshops/startup-demo.html"), "utf8");
   assert.ok(workshop.includes(`href="../${run.id}/report.html"`));
   assert.match(workshop, /Waiting for your decision/);
+  assert.doesNotMatch(workshop, /<(?:div|g) class="sprowi[^"]*"/);
 
   // An owner can still approve the stored run when editing the hub's next playbook.
   writeFileSync(f.playbook, "workflows: [\n");
@@ -388,7 +389,7 @@ test("GIVEN a committed startup factory and interface WHEN the owner approves TH
   assert.match(completed.html, /workflows\.<wbr>feature\.<wbr>stations\.<wbr>build\.<wbr>model/);
   assert.deepEqual(completed.run.visits.map(({ station }) => station), ["prepare", "approve", "build", "handoff"]);
   assert.match(completed.html, /Verified patch ready/);
-  assert.match(completed.html, /<g class="sprowi" data-pose="wave">/);
+  assert.doesNotMatch(completed.html, /<(?:div|g) class="sprowi[^"]*"/);
   const implementation = join(dirname(report), "implementation");
   const outcome = readJson(join(implementation, "result.json"));
   assert.equal(outcome.status, "verified");
