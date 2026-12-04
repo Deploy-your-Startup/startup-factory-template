@@ -1,0 +1,488 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { hubRoot, readJson, registryProjects } from "./lib.mjs";
+import { loadFactory } from "./factory-definition.mjs";
+import { renderFactoryIndex, renderFactoryReport } from "./factory-report.mjs";
+import { generateDiscoveryPreview, prepareDiscovery } from "./discovery.mjs";
+import { buildFeature, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
+import { selectIdea } from "./experiment.mjs";
+
+const playbook = join(hubRoot, "factory.yaml");
+const runs = join(hubRoot, "sprowi/runs/_factory");
+const runId = /^\d{4}-\d{2}-\d{2}T[\d-]+Z-[a-f0-9-]{36}$/;
+const stationLabels = {
+  "verifier-setup": "Prepare verification sandbox", "agent-setup": "Prepare agent sandbox",
+  "project-setup": "Run project setup", implement: "Build", verify: "Verify",
+  review: "Review", rework: "Rework", archive: "Archive ideas",
+};
+const now = () => new Date().toISOString();
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+const index = join(runs, "index.html");
+const workshopRoot = join(runs, "workshops");
+const projectId = /^[a-z0-9][a-z0-9-]{0,80}$/;
+const preparedWorkshops = new Map();
+let startupRegistry;
+const report = (directory) => join(directory, "report.html");
+
+const help = `The Startup Factory
+
+  scripts/sprowi.sh factory open [--print]       see the hall, current work and previous runs
+  scripts/sprowi.sh factory check [--for <startup>]   validate a Factory playbook
+  scripts/sprowi.sh factory run discovery [--for <startup>] [--engine <name>] [--research-file <json>]
+  scripts/sprowi.sh factory run feature --for <startup> --task <task>
+  scripts/sprowi.sh factory approve <run-id>    start a feature from its approved brief
+  scripts/sprowi.sh factory select <run-id> <idea-file> <experiment-slug>
+  scripts/sprowi.sh factory report <run-id> [--open]
+
+The hall refreshes during a run. Discovery saves a private batch. Feature hands off a local patch.
+`;
+
+function atomicWrite(path, content) {
+  const temp = path + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+function ensureRunRoot() {
+  const parent = join(hubRoot, "sprowi/runs");
+  for (const dir of [parent, runs, workshopRoot]) {
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!lstatSync(dir).isDirectory()) throw new Error("Factory run storage must be a local directory: " + dir);
+  }
+}
+
+function runDirectory(id) {
+  if (typeof id !== "string" || !runId.test(id)) throw new Error("Invalid Factory run ID.");
+  return join(runs, id);
+}
+
+function loadRun(id) {
+  const directory = runDirectory(id);
+  if (!existsSync(directory) || !lstatSync(directory).isDirectory()) throw new Error("No Factory run " + id + ".");
+  const manifest = join(directory, "run.json");
+  if (!existsSync(manifest) || !lstatSync(manifest).isFile()) throw new Error("No run journal for " + id + ".");
+  const run = readJson(manifest);
+  if (run.version !== 1 || run.id !== id) throw new Error("Invalid run journal for " + id + ".");
+  return { run, directory };
+}
+
+function recoverInterrupted(run) {
+  if (run.status !== "running" || !Number.isSafeInteger(run.pid) || run.pid <= 0) return false;
+  try {
+    process.kill(run.pid, 0);
+    return false;
+  } catch (error) {
+    if (error.code !== "ESRCH") return false;
+  }
+  run.status = "interrupted";
+  run.finishedAt = now();
+  const visit = run.visits.at(-1);
+  if (visit?.status === "running") {
+    visit.status = "interrupted";
+    visit.finishedAt = run.finishedAt;
+    visit.detail = "The runner stopped before it recorded an outcome.";
+  }
+  return true;
+}
+
+function writeReport(run, directory) {
+  atomicWrite(report(directory), renderFactoryReport(run));
+}
+
+function saveRun(run, directory) {
+  atomicWrite(join(directory, "run.json"), JSON.stringify(run, null, 2) + "\n");
+  writeReport(run, directory);
+}
+
+function writeIndex(factory) {
+  const history = readdirSync(runs, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && runId.test(entry.name) && existsSync(join(runs, entry.name, "run.json")))
+    .map((entry) => entry.name).sort().reverse().slice(0, 20).flatMap((id) => {
+      let record;
+      try {
+        record = loadRun(id);
+      } catch {
+        // A broken historical journal must not stop another run's checkpoints.
+        return [];
+      }
+      const { run, directory } = record;
+      if (recoverInterrupted(run)) saveRun(run, directory);
+      return [run];
+    });
+  atomicWrite(index, renderFactoryIndex(factory, history, { workshops: renderWorkshops(factory, history), playbook: hubPlaybook() }));
+}
+
+// The YAML text a hall renders, so every report can show its own playbook.
+function hubPlaybook() {
+  return { path: "factory.yaml", source: readFileSync(playbook, "utf8") };
+}
+
+function startupPlaybook(target, startup) {
+  return startup?.factory
+    ? { path: target + "/factory.yaml", revision: startup.revision, source: startup.source }
+    : hubPlaybook();
+}
+
+function workshopDefinition(factory, target) {
+  if (!target) return { definition: factory.workflows.discovery, playbook: hubPlaybook() };
+  if (!preparedWorkshops.has(target)) {
+    const path = join(hubRoot, "projects/startups", target);
+    let definition;
+    let source = hubPlaybook();
+    let configured = false;
+    let description = "Uses the Factory's default feature line.";
+    if (existsSync(path)) {
+      try {
+        const startup = readStartupPlaybook(target);
+        configured = startup.configured;
+        definition = startup.factory?.workflows.feature;
+        source = startupPlaybook(target, startup);
+        if (!configured) description = "Add startup-interface.yaml to connect project checks.";
+        else if (definition) description = "Uses this startup's own factory.yaml.";
+      } catch {
+        description = "Check this startup's factory.yaml before starting a run.";
+      }
+    } else {
+      description = "Clone this startup to start a run.";
+    }
+    preparedWorkshops.set(target, { definition, description, configured, playbook: definition ? source : hubPlaybook() });
+  }
+  const workshop = preparedWorkshops.get(target);
+  return { definition: workshop.definition ?? factory.workflows.feature, playbook: workshop.playbook };
+}
+
+function renderWorkshops(factory, history) {
+  startupRegistry ??= registryProjects().filter(({ name }) => projectId.test(name));
+  const rooms = [
+    { label: "Discovery", slug: "discovery", workflow: "discovery", description: "Research and test new ideas." },
+    ...startupRegistry.map(({ name }) => ({ label: name, target: name, slug: "startup-" + name, workflow: "feature" })),
+  ];
+  return rooms.flatMap(({ label, target, slug, workflow, description }) => {
+    const scoped = history.filter((run) => run.workflow === workflow &&
+      (workflow === "discovery" || (run.target ?? run.feature?.project) === target));
+    const latest = scoped.find((run) => run.status === "running") ?? scoped[0];
+    const prepared = workshopDefinition(factory, target);
+    const definition = latest?.definition ?? prepared.definition;
+    if (!definition) return [];
+    const status = target && !preparedWorkshops.get(target)?.configured ? "setup" : "ready";
+    // A run records the playbook it ran; older runs show the current file, marked as such.
+    const playbook = latest ? latest.playbook ?? { ...prepared.playbook, current: true } : prepared.playbook;
+    const workshop = { name: label, workflow, target, definition, status, visits: [], ...latest, playbook };
+    workshop.name = label;
+    const href = "workshops/" + slug + ".html";
+    atomicWrite(join(runs, href), renderFactoryReport(workshop, {
+      artifactPrefix: latest ? "../" + latest.id + "/" : "",
+      indexPath: "../index.html",
+      reportPath: latest ? "../" + latest.id + "/report.html" : undefined,
+      history: scoped,
+      monitor: true,
+    }));
+    return [{
+      label, href, workflow, status, run: latest, definition, playbook,
+      description: description ?? preparedWorkshops.get(target)?.description,
+    }];
+  });
+}
+
+function checkpoint(context) {
+  saveRun(context.run, context.directory);
+  writeIndex(context.factory);
+}
+
+function openBrowser(path) {
+  const command = process.platform === "darwin" ? "open" : "xdg-open";
+  execFile(command, [path], (error) => {
+    if (error) console.error("Open the local Factory report at " + path);
+  }).unref();
+}
+
+function file(label, path) {
+  return { label, path };
+}
+
+function measuredProgress(context, visit) {
+  const checks = visit.checks ??= [];
+  return ({ station, phase, round, at, outcome, details }) => {
+    const item = checks.findLast((check) => check.station === station && check.round === round && check.status === "running");
+    if (phase === "started") {
+      const activity = stationLabels[station] ?? station;
+      const label = round ? activity + " · round " + round : activity;
+      checks.push({ station, round, label, status: "running", startedAt: at });
+    } else if (item) {
+      item.status = outcome;
+      item.finishedAt = at;
+      const note = details?.reason ?? details?.summary ?? details?.checkFailure?.check ?? details?.check ?? details?.patchErrors?.[0] ??
+        details?.checks?.join(", ") ?? (details?.findings?.length ? details.findings.length + " review findings" : undefined);
+      if (typeof note === "string") item.detail = note.slice(0, 1000);
+    }
+    checkpoint(context);
+  };
+}
+
+// factory.yaml chooses engine and model per model station; --engine and --model
+// override them for one run, and the Sprowi configuration fills what neither sets.
+function modelStation(definition, uses) {
+  return Object.values(definition.stations).find((station) => station.uses === uses) ?? {};
+}
+
+function modelSource(options = {}, station = {}) {
+  if (options.engine || options.model) return "run option";
+  return station.engine || station.model ? "factory.yaml" : "Sprowi config";
+}
+
+const stationActions = {
+  async "discovery.research"(context, visit) {
+    const proposals = modelStation(context.run.definition, "sprowi.discovery");
+    context.research = await prepareDiscovery({ ...context.options, engine: context.options.engine ?? proposals.engine });
+    atomicWrite(join(context.directory, "research.json"), JSON.stringify(context.research.report, null, 2) + "\n");
+    visit.artifacts = [file("Research sources", "research.json")];
+    return { outcome: "ready" };
+  },
+
+  async "sprowi.discovery"(context, visit) {
+    const station = context.run.definition.stations[visit.station];
+    const model = context.options.model ?? station.model;
+    const { engine } = context.research;
+    visit.machine = { engine: engine.name, model: model ?? engine.model, source: modelSource(context.options, station) };
+    checkpoint(context);
+    const result = await generateDiscoveryPreview({
+      options: { ...context.options, model, budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
+      prepared: context.research,
+      directory: context.directory,
+      onProgress: measuredProgress(context, visit),
+    });
+    context.run.ideas = result.ideas.map((idea) => ({
+      ...idea, digest: sha256(readFileSync(join(context.directory, idea.path))),
+    }));
+    visit.artifacts = [
+      file("Shortlist and review", result.artifacts.summary),
+      ...result.ideas.map((idea) => file(idea.title, idea.path)),
+    ];
+    if (!result.review) visit.detail = "The checks passed. The review provided no verdict.";
+    else if (result.findings?.length) visit.detail = result.findings.length + " review findings. See the shortlist.";
+    return { outcome: "ready" };
+  },
+
+  "factory.await-selection"() {
+    return { state: "waiting", detail: "Read the proposed experiments and choose an idea when you are ready." };
+  },
+
+  "feature.prepare"(context, visit) {
+    const build = modelStation(context.run.definition, "sprowi.feature");
+    context.run.feature = prepareFeature({
+      ...context.options,
+      engine: context.options.engine ?? build.engine,
+      model: context.options.model ?? build.model,
+      budget: context.run.definition.budget,
+    }, context.directory);
+    context.run.feature.machine.source = modelSource(context.options, build);
+    context.run.title = context.run.feature.title;
+    visit.detail = context.run.feature.provenance;
+    visit.artifacts = [file("Brief", "brief/task.md")];
+    return { outcome: "ready" };
+  },
+
+  "factory.approval"() {
+    return { state: "waiting", detail: "Review the pinned brief and approve this run to let Sprowi build it." };
+  },
+
+  async "sprowi.feature"(context, visit) {
+    visit.machine = context.run.feature.machine;
+    const result = await buildFeature(context.run.feature, context.directory, {
+      rounds: context.run.definition.maxRounds,
+      budget: context.run.definition.budget,
+      onProgress: measuredProgress(context, visit),
+    });
+    visit.detail = result.detail;
+    visit.artifacts = result.artifacts;
+    return { outcome: result.passed ? "passed" : "failed" };
+  },
+
+  "factory.handoff"(context, visit) {
+    visit.artifacts = [file("Verified patch", "implementation/result.patch"), file("Result", "implementation/result.json")];
+    return { state: "passed", detail: "The checked change is ready as a local patch." };
+  },
+
+  "factory.stop"(_context, visit) {
+    return { state: "failed", detail: "The line stopped. Check " + visit.input.toLowerCase() + " at the preceding station." };
+  },
+};
+
+async function execute(context, stationId, incoming) {
+  const { run } = context;
+  while (stationId) {
+    const station = run.definition.stations[stationId];
+    const visit = { id: run.visits.length + 1, station: stationId, startedAt: now(), status: "running", input: incoming };
+    run.visits.push(visit);
+    checkpoint(context);
+    let result;
+    try {
+      result = await stationActions[station.uses](context, visit);
+    } catch (error) {
+      const evidence = station.uses === "sprowi.feature" ? "implementation" :
+        station.uses === "sprowi.discovery" ? "discovery-work/runner" : null;
+      if (evidence) {
+        visit.artifacts = ["result.json", "usage.json"].flatMap((name) => {
+          const path = evidence + "/" + name;
+          const local = join(context.directory, path);
+          return existsSync(local) && lstatSync(local).isFile() ? [file("Sprowi " + name, path)] : [];
+        });
+      }
+      result = { outcome: "failed", state: "failed", detail: error.message };
+    }
+    const edge = station.on?.[result.outcome];
+    visit.detail = result.detail ?? visit.detail;
+    visit.status = result.state === "waiting" ? "waiting" : result.outcome === "failed" || result.state === "failed" ? "failed" : "passed";
+    if (visit.status !== "waiting") visit.finishedAt = now();
+    if (edge) visit.output = edge.artifact;
+
+    if (!edge) {
+      run.status = result.state ?? "passed";
+      if (run.status !== "waiting") run.finishedAt = now();
+      checkpoint(context);
+      if (run.status === "failed") throw new Error(run.visits.at(-2)?.detail ?? visit.detail ?? "Factory run failed.");
+      return;
+    }
+    stationId = edge.to;
+    incoming = edge.artifact;
+    checkpoint(context);
+  }
+}
+
+async function start(factory, workflow, options) {
+  if (!Object.hasOwn(factory.workflows, workflow)) throw new Error("Unknown workflow " + workflow + ".");
+  const startup = workflow === "feature" && options.for ? readStartupPlaybook(options.for) : null;
+  const chosen = startup?.factory ?? factory;
+  if (!Object.hasOwn(chosen.workflows, workflow)) throw new Error("This startup has no " + workflow + " workflow.");
+  const definition = chosen.workflows[workflow];
+  options.startupRevision = startup?.revision;
+  const startedAt = now();
+  const id = startedAt.replaceAll(":", "-").replace(".", "-") + "-" + randomUUID();
+  const directory = runDirectory(id);
+  mkdirSync(directory, { mode: 0o700 });
+  const title = workflow === "discovery" ? (options.for ? "Ideas for " + options.for : "Discover startup ideas") : options.task;
+  const playbookSource = workflow === "feature" && options.for ? startupPlaybook(options.for, startup) : hubPlaybook();
+  const run = { version: 1, id, name: chosen.name, title, target: options.for, workflow, definition, playbook: playbookSource, startedAt, status: "running", pid: process.pid, visits: [] };
+  const context = { factory, run, directory, options };
+  checkpoint(context);
+  console.log("FACTORY_HALL " + index);
+  console.log("FACTORY_REPORT " + report(directory));
+  if (options.open || process.stdout.isTTY) openBrowser(index);
+  await execute(context, definition.entry, "Run requested");
+}
+
+function actionLock(directory) {
+  const lock = join(directory, "decision.lock");
+  try {
+    mkdirSync(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("Another decision is in progress for this run.");
+    throw error;
+  }
+  return () => rmSync(lock, { recursive: true, force: true });
+}
+
+async function decide(id, action, ideaFile, slug) {
+  const directory = runDirectory(id);
+  loadRun(id);
+  const unlock = actionLock(directory);
+  try {
+    const { run } = loadRun(id);
+    const visit = run.visits.at(-1);
+    const station = run.definition.stations[visit?.station];
+    const expected = action === "approve" ? "factory.approval" : "factory.await-selection";
+    if (run.status !== "waiting" || station?.uses !== expected) {
+      throw new Error("Run is not waiting for " + action + ".");
+    }
+    let factory;
+    try {
+      factory = loadFactory(playbook);
+    } catch {
+      factory = { name: run.name, workflows: { [run.workflow]: run.definition } };
+    }
+    const context = { factory, run, directory };
+    if (action === "select") {
+      const idea = run.ideas.find((item) => item.file === ideaFile);
+      if (!idea) throw new Error("Choose an idea filename from this run's shortlist.");
+      const source = join(directory, "discovery/ideas", idea.file);
+      if (!/^\d{3}-[a-z0-9-]+\.md$/.test(idea.file) || !lstatSync(source).isFile() || sha256(readFileSync(source)) !== idea.digest) {
+        throw new Error("The selected proposal no longer matches the recorded shortlist.");
+      }
+      const destination = selectIdea(source, slug);
+      visit.status = "passed";
+      visit.output = "Experiment draft: " + slug;
+      visit.finishedAt = run.finishedAt = now();
+      run.status = "passed";
+      checkpoint(context);
+      console.log("Experiment draft: " + destination);
+      return;
+    }
+    const edge = station.on.approved;
+    visit.status = "passed";
+    visit.output = edge.artifact;
+    visit.finishedAt = now();
+    run.status = "running";
+    run.pid = process.pid;
+    checkpoint(context);
+    await execute(context, edge.to, edge.artifact);
+  } finally {
+    unlock();
+  }
+}
+
+export async function factoryCommand(args) {
+  const [action = "open", ...rest] = args;
+  if (action === "--help" || rest.includes("--help")) {
+    console.log(help);
+    return;
+  }
+  if (action === "check") {
+    const { values } = parseArgs({ args: rest, options: { for: { type: "string" } } });
+    const startup = values.for ? readStartupPlaybook(values.for) : null;
+    const factory = startup?.factory ?? loadFactory(playbook);
+    console.log("Factory workflows: " + Object.keys(factory.workflows).join(", "));
+    if (startup) console.log(startup.factory ? "Startup playbook at " + startup.revision.slice(0, 12) : "Using the shared feature playbook.");
+    return;
+  }
+  ensureRunRoot();
+  if (action === "report") {
+    const { positionals, values } = parseArgs({ args: rest, allowPositionals: true, options: { open: { type: "boolean" } } });
+    if (positionals.length !== 1) throw new Error(help);
+    const { run, directory } = loadRun(positionals[0]);
+    if (recoverInterrupted(run)) saveRun(run, directory);
+    else writeReport(run, directory);
+    console.log("FACTORY_REPORT " + report(directory));
+    if (values.open) openBrowser(report(directory));
+    return;
+  }
+  if (action === "approve" && rest.length === 1 || action === "select" && rest.length === 3) {
+    await decide(rest[0], action, rest[1], rest[2]);
+    return;
+  }
+  const factory = loadFactory(playbook);
+  if (action === "open") {
+    const { values } = parseArgs({ args: rest, options: { print: { type: "boolean" } } });
+    writeIndex(factory);
+    console.log("FACTORY_HALL " + index);
+    if (!values.print) openBrowser(index);
+  } else if (action === "run") {
+    const { positionals, values } = parseArgs({
+      args: rest, allowPositionals: true,
+      options: Object.fromEntries([
+        ...["for", "task", "engine", "model", "research-file"].map((key) => [key, { type: "string" }]),
+        ["open", { type: "boolean" }],
+      ]),
+    });
+    if (positionals.length !== 1) throw new Error(help);
+    await start(factory, positionals[0], values);
+  } else {
+    throw new Error(help);
+  }
+}

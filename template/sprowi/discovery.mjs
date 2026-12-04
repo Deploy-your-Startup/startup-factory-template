@@ -8,6 +8,7 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { hubRoot, loadConfig, productDescriptions, readJson, resolveEngine, resolveProject, validatePatch } from "./lib.mjs";
 import { existingTitles, fileIdeas, publishSettings } from "./discovery-ideas.mjs";
+import { configWithBudget } from "./factory-definition.mjs";
 import { parsePersonas } from "./experiment.mjs";
 
 const directory = join(hubRoot, "sprowi/discovery");
@@ -179,13 +180,14 @@ function section(text, name) {
   return lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
 }
 
-function archiveIdeas(result, target, report) {
+function archiveIdeas(result, target, report, revision) {
   const patch = readFileSync(result.artifacts.patch, "utf8");
   const policy = validatePatch(loadConfig("startup-factory"), patch);
   if (policy.errors.length) throw new Error(policy.errors.join("\n"));
   const scratch = mkdtempSync(join(tmpdir(), "factory-discovery-"));
   try {
     command("git", ["clone", "--quiet", "--no-hardlinks", "--local", hubRoot, scratch]);
+    if (revision) command("git", ["checkout", "--quiet", "--detach", revision], scratch);
     command("git", ["apply", "--index", result.artifacts.patch], scratch);
     const changes = command("git", ["diff", "--cached", "--name-status", "--no-renames"], scratch).split("\n").filter(Boolean);
     if (changes.length !== 3 || changes.some((line) => !/^A\tideas\/\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(line))) throw new Error("Discovery must add exactly three new idea files and change nothing else.");
@@ -220,6 +222,112 @@ function archiveIdeas(result, target, report) {
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
+async function prepareResearch(config, supplied, outputPath) {
+  const report = await research(config, supplied);
+  if (outputPath) json(outputPath, report);
+  if (report.sources.length === 0) {
+    const inspection = outputPath ? `; inspect ${outputPath}` : "";
+    throw new Error(`No usable research sources${inspection}. Supply --research-file or configure research.urls.`);
+  }
+  return report;
+}
+
+function writeDiscoveryTask(attempt, day, config, report, focus) {
+  const task = join(attempt, `discovery-${day}`);
+  mkdirSync(task, { recursive: true, mode: 0o700 });
+  for (const name of ["task.md", "review.md"]) copyFileSync(join(directory, name), join(task, name));
+  writeFileSync(join(task, "loop.md"), context(config, report, focus), { mode: 0o600 });
+  return task;
+}
+
+async function runDiscoveryTask({ task, engine, model, budget, rounds, expectedRevision, onProgress, outputDirectory }) {
+  const { runLoop } = await import("./run-local.mjs");
+  const result = await runLoop({
+    projectName: "startup-factory", taskDirectory: task, engineName: engine.name, model,
+    configuration: budget ? configWithBudget(loadConfig("startup-factory"), budget) : undefined,
+    rounds, expectedRevision, onProgress, outputDirectory, publish: false,
+  });
+  if (!["verified", "verified-with-findings"].includes(result.status)) throw new Error(`Unexpected Sprowi status: ${result.status}`);
+  return result;
+}
+
+function writeDiscoveryArchive(staging, result, report, status, revision) {
+  mkdirSync(staging, { mode: 0o700 });
+  json(join(staging, "research.json"), report);
+  const ideas = archiveIdeas(result, staging, report, revision);
+  const completed = {
+    ...status,
+    status: "complete",
+    completedAt: new Date().toISOString(),
+    verification: result.status,
+    findings: result.review?.findings ?? [],
+    researchErrors: report.errors,
+    ideas,
+  };
+  json(join(staging, "batch.json"), completed);
+  return completed;
+}
+
+export async function prepareDiscovery(options = {}) {
+  const startedAt = new Date().toISOString();
+  const { config, engine } = settings(options);
+  const day = validDay(options.date ?? dayIn(config.timezone));
+  const focus = options.for;
+  if (focus) resolveProject(focus);
+  const revision = command("git", ["rev-parse", "HEAD"]);
+  if (options.expectedRevision && revision !== options.expectedRevision) {
+    throw new Error(`The Factory is at ${revision}; this run requires ${options.expectedRevision}.`);
+  }
+  const report = await prepareResearch(config, options["research-file"]);
+  return { config, engine, day, focus, revision, report, startedAt };
+}
+
+// Each Factory run gets its own private archive. Daily Discovery history is
+// still read for context and duplicate detection, while filing belongs to the
+// daily command.
+export async function generateDiscoveryPreview({ options = {}, prepared, directory: runDirectory, onProgress }) {
+  const { config, engine, day, focus, revision, report, startedAt } = prepared;
+  const rounds = options.rounds ?? config.rounds;
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 5) throw new Error("Discovery rounds must be between 1 and 5.");
+  const work = join(runDirectory, "discovery-work");
+  const archive = join(runDirectory, "discovery");
+  mkdirSync(work, { mode: 0o700 });
+  json(join(work, "research.json"), report);
+  const task = writeDiscoveryTask(work, day, config, report, focus);
+  const result = await runDiscoveryTask({
+    task, engine, model: options.model, budget: options.budget, rounds, expectedRevision: revision, onProgress,
+    outputDirectory: join(work, "runner"),
+  });
+  const archiveStarted = performance.now();
+  onProgress?.({ station: "archive", phase: "started", at: new Date().toISOString() });
+  const finishArchive = (outcome, details) => onProgress?.({
+    station: "archive", phase: "finished", at: new Date().toISOString(),
+    durationMs: Math.round(performance.now() - archiveStarted), outcome, details,
+  });
+  let completed;
+  try {
+    const staging = join(work, "archive");
+    completed = writeDiscoveryArchive(staging, result, report, {
+      day, focus, timezone: config.timezone, engine: engine.name, startedAt, revision,
+    }, revision);
+    renameSync(staging, archive);
+  } catch (error) {
+    finishArchive("failed", { reason: error.message });
+    throw error;
+  }
+  const ideas = completed.ideas.map((idea) => ({ ...idea, path: `discovery/ideas/${idea.file}` }));
+  const artifacts = {
+    batch: "discovery/batch.json",
+    research: "discovery/research.json",
+    summary: "discovery/summary.md",
+    result: "discovery/result.json",
+    usage: "discovery/usage.json",
+    patch: "discovery/result.patch",
+  };
+  finishArchive("passed", { artifacts, ideas: ideas.length });
+  return { status: result.status, review: result.review, reason: result.reason, researchErrors: completed.researchErrors, findings: completed.findings, ideas, artifacts };
+}
+
 async function runDiscovery(options) {
   const { config, engine } = settings(options);
   const date = validDay(options.date ?? dayIn(config.timezone));
@@ -242,23 +350,13 @@ async function runDiscovery(options) {
   const status = { day, focus: options.for, timezone: config.timezone, engine: engine.name, status: "running", startedAt: new Date().toISOString(), attempt };
   try {
     json(join(attempt, "attempt.json"), status);
-    const report = await research(config, options["research-file"]);
-    json(join(attempt, "research.json"), report);
-    if (!report.sources.length) throw new Error(`No usable research sources; inspect ${join(attempt, "research.json")}. Supply --research-file or configure research.urls.`);
-    const task = join(attempt, `discovery-${day}`);
-    mkdirSync(task, { recursive: true });
-    for (const name of ["task.md", "review.md"]) copyFileSync(join(directory, name), join(task, name));
-    writeFileSync(join(task, "loop.md"), context(config, report, options.for));
+    const report = await prepareResearch(config, options["research-file"], join(attempt, "research.json"));
+    const task = writeDiscoveryTask(attempt, day, config, report, options.for);
     status.task = task;
     json(join(attempt, "attempt.json"), status);
-    const { runLoop } = await import("./run-local.mjs");
-    const result = await runLoop({ projectName: "startup-factory", taskDirectory: task, engineName: engine.name, model: options.model, rounds: config.rounds, publish: false });
-    if (!["verified", "verified-with-findings"].includes(result.status)) throw new Error(`Unexpected Sprowi status: ${result.status}`);
-    const staging = join(attempt, "batch"); mkdirSync(staging);
-    copyFileSync(join(attempt, "research.json"), join(staging, "research.json"));
-    const ideas = archiveIdeas(result, staging, report);
-    const completed = { ...status, status: "complete", completedAt: new Date().toISOString(), verification: result.status, findings: result.review?.findings ?? [], researchErrors: report.errors, ideas };
-    json(join(staging, "batch.json"), completed);
+    const result = await runDiscoveryTask({ task, engine, model: options.model, rounds: config.rounds });
+    const staging = join(attempt, "batch");
+    writeDiscoveryArchive(staging, result, report, status);
     mkdirSync(history, { recursive: true });
     // Rename only a newly created batch, never overwrite an owner's archive.
     if (existsSync(destination)) throw new Error(`Archive ${destination} already exists but is not complete; inspect it before retrying.`);

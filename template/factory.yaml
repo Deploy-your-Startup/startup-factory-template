@@ -1,0 +1,71 @@
+version: 1
+name: Startup Factory
+
+workflows:
+  discovery:
+    entry: research
+    maxRounds: 2
+    budget:
+      claude: { costUsd: 3 }
+    stations:
+      research:
+        uses: discovery.research
+        label: Research
+        crew: machine
+        on:
+          ready: { to: proposals, artifact: Research sources }
+          failed: { to: stop, artifact: Research failure }
+      proposals:
+        uses: sprowi.discovery
+        label: Build and review ideas
+        crew: ai
+        engine: claude
+        model: claude-haiku-5-5
+        on:
+          ready: { to: selection, artifact: Three ideas and run evidence }
+          failed: { to: stop, artifact: Discovery findings }
+      selection:
+        uses: factory.await-selection
+        label: Choose an idea
+        crew: human
+      stop:
+        uses: factory.stop
+        label: Stop
+        crew: machine
+
+  feature:
+    entry: prepare
+    maxRounds: 2
+    budget:
+      claude: { costUsd: 3 }
+    stations:
+      prepare:
+        uses: feature.prepare
+        label: Check the brief and startup interface
+        crew: machine
+        on:
+          ready: { to: approve, artifact: Pinned brief and checks }
+          failed: { to: stop, artifact: Preflight findings }
+      approve:
+        uses: factory.approval
+        label: Approve the brief
+        crew: human
+        on:
+          approved: { to: build, artifact: Approved brief }
+      build:
+        uses: sprowi.feature
+        label: Build, check and review
+        crew: ai
+        engine: claude
+        model: claude-haiku-5-5
+        on:
+          passed: { to: handoff, artifact: Verified patch }
+          failed: { to: stop, artifact: Build or review findings }
+      handoff:
+        uses: factory.handoff
+        label: Verified patch ready
+        crew: machine
+      stop:
+        uses: factory.stop
+        label: Stop
+        crew: machine

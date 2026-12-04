@@ -126,6 +126,11 @@ Everything not listed in `acceptanceCommands` is invisible to the loop.
 
 ## Running
 
+Open the [Factory hall](factory.md) to watch or replay a local Discovery or
+feature run. Discovery from the hall's workflow creates a private shortlist
+for your decision. The daily and ad-hoc commands below use the regular
+Discovery collection.
+
 ### Testing a startup idea
 
 The first vertical slice keeps the decision separate from the implementation.
