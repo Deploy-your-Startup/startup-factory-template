@@ -363,7 +363,7 @@ const script = `(() => {
     window.setInterval(() => {
       if (document.visibilityState === 'visible' && !window.location.hash && !timer &&
         !window.getSelection()?.toString() && document.activeElement === document.body) window.location.reload();
-    }, 20000);
+    }, 8000);
   }
 
   window.addEventListener('hashchange', () => { stop(); update(); });
@@ -381,10 +381,10 @@ function document(title, brand, body) {
 <main class="shell">${body}</main><script>${script}</script></body></html>\n`;
 }
 
-export function renderFactoryReport(run, { artifactPrefix = '', indexPath = '../index.html', reportPath, history = [] } = {}) {
+export function renderFactoryReport(run, { artifactPrefix = '', indexPath = '../index.html', reportPath, history = [], monitor = false } = {}) {
   const indexLink = `<a class="text-link" href="${html(indexPath)}">Factory overview</a>`;
   const reportLink = reportPath ? `<a class="text-link" href="${html(reportPath)}">Open run report</a>` : '';
-  const body = renderRunBody(run, resolveScene(run), { prefix: html(artifactPrefix), indexLink, reportLink });
+  const body = renderRunBody(run, resolveScene(run), { prefix: html(artifactPrefix), indexLink, reportLink, index: monitor });
   return document(run.name ?? 'Factory run', 'Startup Factory', body + renderHistory(history, '../'));
 }
 

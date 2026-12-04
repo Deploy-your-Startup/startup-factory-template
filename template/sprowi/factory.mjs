@@ -166,6 +166,7 @@ function renderWorkshops(factory, history) {
       indexPath: "../index.html",
       reportPath: latest ? "../" + latest.id + "/report.html" : undefined,
       history: scoped,
+      monitor: true,
     }));
     return [{
       label, href, workflow, status, run: latest,
