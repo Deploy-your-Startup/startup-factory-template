@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture } from "./discovery-test-fixture.mjs";
-import { approved, finding, greeting, lineFixture, readJson, refuse, stations, succeed } from "./factory-line-test-fixture.mjs";
+import { approved, finding, greeting, lineFixture, refuse, stations, succeed } from "./factory-line-test-fixture.mjs";
 
 // What the page reads when it stages a run. A browser test of the motion itself
 // would need a dependency this repository does not have.
@@ -128,33 +128,42 @@ test("GIVEN a run that stops after its last round WHEN the owner resumes it THEN
   assert.equal(hall(f.read().html).rocket.flight, "true");
 });
 
-test("GIVEN a Discovery run WHEN it waits for a choice THEN its rocket is a concept, whatever the workflow is called", async (t) => {
-  const f = fixture();
-  t.after(f.close);
-  const { stdout } = await succeed(f.sprowi(["factory", "run", "discovery", "--research-file", f.research]));
-  const report = /^FACTORY_REPORT (.+)$/m.exec(stdout)[1];
-  const html = readFileSync(report, "utf8");
-  assert.deepEqual(rocket(html), ["plan 0", "concept 4", "concept 4"]);
-  assert.deepEqual(Object.values(hall(html).work), ["scan", "think", "stamp", "none"]);
-  assert.deepEqual(hall(html).working, ["Choose an idea"]);
-  assert.equal(hall(html).run.launch, "false");
+for (const workflow of ["discovery", "idea-hunt"]) {
+  test(`GIVEN a Discovery line called ${workflow} WHEN its run waits for a choice THEN its rocket is a concept that stays`, async (t) => {
+    const f = fixture();
+    t.after(f.close);
+    const playbook = join(f.factory, "factory.yaml");
+    writeFileSync(playbook, readFileSync(playbook, "utf8").replace("  discovery:\n", `  ${workflow}:\n`));
+    f.git("-C", f.factory, "commit", "-qam", "name the line", "--allow-empty");
+    const { stdout } = await succeed(f.sprowi(["factory", "run", workflow, "--research-file", f.research]));
+    const html = readFileSync(/^FACTORY_REPORT (.+)$/m.exec(stdout)[1], "utf8");
+    assert.deepEqual(rocket(html), ["plan 0", "concept 4", "concept 4"]);
+    assert.deepEqual(Object.values(hall(html).work), ["scan", "think", "stamp", "none"]);
+    assert.deepEqual(hall(html).working, ["Choose an idea"]);
+    assert.equal(hall(html).run.launch, "false");
+  });
+}
 
-  // Reports are drawn from the journal, so a recorded run can carry any workflow name.
-  const journal = report.replace(/report\.html$/, "run.json");
-  const run = readJson(journal);
-  writeFileSync(journal, JSON.stringify({ ...run, workflow: "idea-hunt" }));
-  await succeed(f.sprowi(["factory", "report", run.id]));
-  assert.deepEqual(rocket(readFileSync(report, "utf8")), ["plan 0", "concept 4", "concept 4"]);
-});
+// The shipped workflows plus a line with its own name, stations and look at the end of the file.
+const repairs = (yaml) => `${yaml.trimEnd()}\n\n  repairs:\n` +
+  renamed(yaml, "    look: { countdown: 4, finale: fireworks, sign: Bug garage }\n").split("  feature:\n")[1];
 
-test("GIVEN a verified patch from a workflow with another name WHEN its report is drawn THEN it lifts off like any other", async (t) => {
-  const f = lineFixture(t, { script: { build: [{ files: greeting() }] } });
-  const { run, id, directory } = await approved(f);
-  writeFileSync(join(directory, "run.json"), JSON.stringify({ ...run, workflow: "bug-fix" }));
-  await succeed(f.command("report", id));
-  const { html } = f.read();
-  assert.deepEqual([hall(html).run.launch, hall(html).rocket.flight], ["true", "true"]);
-  assert.match(html, /Verified patch ready/);
+test("GIVEN another line at the end of the file WHEN it runs THEN it lifts off with its own look and its hall marks its own YAML", async (t) => {
+  const f = lineFixture(t, { playbook: repairs, script: { build: [{ files: greeting() }] } });
+  await succeed(f.command("run", "repairs", "--for", "demo", "--task", "001-greeting"));
+  await succeed(f.command("approve", f.read().id));
+  const { run, html } = f.read();
+  assert.equal(run.workflow, "repairs");
+  assert.deepEqual(stations(run), ["intake", "advice", "consent", "forge", "proof", "critic", "critic-two", "pad"]);
+  const { run: page, rocket: shown, sign } = hall(html);
+  assert.deepEqual([page.launch, page.countdown, shown.flight, shown.finale, sign], ["true", "4", "true", "fireworks", "BUG GARAGE"]);
+  const workshop = readFileSync(join(f.factory, "sprowi/runs/_factory/workshops/startup-demo__repairs.html"), "utf8");
+  for (const drawn of [html, workshop]) {
+    assert.deepEqual(all(drawn, /<span class="yaml-workflow"[^>]*>/g).filter(({ focus }) => focus === "true").map((block) => block["yaml-workflow"]), ["repairs"]);
+    const own = drawn.slice(drawn.indexOf('data-yaml-workflow="repairs"'));
+    assert.equal(all(drawn, /<a class="yaml-station"[^>]*>/g).length, 10);
+    assert.equal(all(own, /<a class="yaml-station"[^>]*>/g).length, 10);
+  }
 });
 
 const line = (look) => (yaml) => yaml.replace("  feature:\n", `  feature:\n    look: ${look}\n`);

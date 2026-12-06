@@ -475,13 +475,15 @@ const script = `(() => {
     plot.addEventListener('pointerleave', () => { for (const block of marked) block.dataset.hover = 'false'; });
   }
 
-  function reveal(id) {
+  // The panel opens at once where it belongs: a hall without visits at its own workflow, a run at its station.
+  function reveal(id, whole) {
     const block = blocks.find(item => item.dataset.yamlStation === id);
     for (const item of blocks) item.dataset.selected = String(item === block);
-    if (!code || !block || block === shownBlock) return;
+    const target = whole ? block?.closest('[data-yaml-workflow]') : block;
+    if (!code || !target || target === shownBlock) return;
     const first = !shownBlock;
-    shownBlock = block;
-    code.scrollTo({ top: Math.max(0, block.offsetTop - code.clientHeight / 4), behavior: motion.matches || first ? 'instant' : 'smooth' });
+    shownBlock = target;
+    code.scrollTo({ top: Math.max(0, target.offsetTop - (whole ? 8 : code.clientHeight / 4)), behavior: motion.matches || first ? 'instant' : 'smooth' });
   }
 
   function frame(site) {
@@ -530,7 +532,7 @@ const script = `(() => {
       site.setAttribute('aria-label', site.dataset.label + ', ' + state);
     }
     for (const edge of edges) edge.dataset.taken = String(taken.has(edge.dataset.edge));
-    reveal(planned ?? siteIndex);
+    reveal(planned ?? siteIndex, !planned && !visits.length);
     for (const [position, visit] of visits.entries()) {
       if (position === index && !planned) visit.setAttribute('aria-current', 'step');
       else visit.removeAttribute('aria-current');
