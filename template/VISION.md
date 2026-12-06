@@ -36,6 +36,19 @@ We want to follow an idea through to what real users do with it. An
 experiment starts with an observable hypothesis and brings the results
 back to the owner to decide what to build next.
 
+## Tune the Factory from what it measures
+
+A factory gets better when its owner can see where it loses time, money or
+quality, change one setting and compare the next runs. Monitoring and knobs are
+therefore core parts of the Factory.
+
+Every setting that shapes a result should be visible at its station, with the
+place to change it. Every handoff should show the real artifact that went in,
+the one that came out and what changed. Runs should be comparable, so an owner
+can tell whether a different model, instruction or check helped. The Factory may
+suggest a change; the owner decides. [ADR 0001](docs/adr/0001-tune-factories-from-measured-runs.md)
+records the rules and what is still missing.
+
 ## We take care of the harness
 
 The harness brings together project templates, agent instructions, predictable
@@ -87,6 +100,7 @@ it enters the shared template.
 - Use examples and simple visuals to show what the foundation enables.
 - Explain technology when it helps someone make a meaningful decision.
 - Prefer improvements that shorten the path from an idea to real feedback.
+- Add a station or setting together with its knob, artifacts and measurements.
 - Keep ownership, inspectability and customization intact as the harness grows.
 
 This document describes our direction. The [live website](https://deploy-your-startup.com)

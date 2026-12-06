@@ -61,8 +61,10 @@ seen the conversation that produced it.
 Add `acceptance-tests.md` when behaviour is being changed. That is the
 difference between a feature and an idea:
 
-- With it, each scenario is `- GIVEN …`, `- WHEN …`, `- THEN …` and the
-  reviewer checks that every scenario has a test covering it.
+- With it, each scenario has its own `## <name>` heading with `- GIVEN …`,
+  `- WHEN …`, `- THEN …`, and the reviewer checks that a test covers it. A
+  [Factory feature run](../../docs/factory.md#prove-every-scenario) goes further:
+  it needs a passing test tagged `[scenario:<id>]` for each one.
 - Without it, only the project's checks decide, and the reviewer judges scope
   and the project's own rules.
 

@@ -123,7 +123,7 @@ else{
     root, factory, research, git, executable,
     run: (args, extra) => cli(["discover", ...args], extra),
     ideas: (args = []) => cli(["ideas", ...args]),
-    sprowi: (args) => invoke(join(factory, "scripts/sprowi.sh"), args),
+    sprowi: (args, extra) => invoke(join(factory, "scripts/sprowi.sh"), args, extra),
     close: () => rmSync(root, { recursive: true, force: true }),
   };
 }

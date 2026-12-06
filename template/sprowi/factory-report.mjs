@@ -7,7 +7,7 @@ import { factoryReportStyle } from './factory-report-style.mjs';
 const labels = {
   ready: 'Ready', running: 'Running', waiting: 'Waiting for you',
   passed: 'Passed', failed: 'Failed', interrupted: 'Interrupted', pending: 'Pending',
-  setup: 'Needs setup', findings: 'Findings', unavailable: 'No verdict', skipped: 'Skipped', retry: 'Retrying',
+  setup: 'Needs setup', findings: 'Findings', unavailable: 'No verdict', skipped: 'Skipped', retry: 'Sent back',
 };
 const crewLabels = { human: 'Person', ai: 'Agent', pair: 'Person + agent', machine: 'Automated' };
 const outcomeMessage = {
@@ -18,6 +18,7 @@ const workflowLabels = { discovery: 'Discovery', feature: 'Feature' };
 const floorLabels = {
   'discovery.research': 'Research', 'sprowi.discovery': 'Ideas', 'factory.await-selection': 'Choose',
   'feature.prepare': 'Brief', 'factory.approval': 'Approve', 'sprowi.feature': 'Build',
+  'sprowi.plan-review': 'Plan review', 'sprowi.implement': 'Build', 'sprowi.verify': 'Checks', 'sprowi.review': 'Review', 'factory.rework': 'Rework',
   'factory.handoff': 'Handoff', 'factory.stop': 'Stop',
 };
 
@@ -58,13 +59,14 @@ function stationRole(uses) {
   if (uses === 'factory.stop') return 'stop';
   if (uses === 'factory.approval' || uses === 'factory.await-selection') return 'approval';
   if (uses === 'discovery.research' || uses === 'feature.prepare') return 'intake';
-  return 'work';
+  if (uses === 'sprowi.verify' || uses === 'factory.rework') return 'machine';
+  return uses === 'sprowi.plan-review' ? 'planning' : 'work';
 }
 
 function stationCrew(station, role) {
   if (Object.hasOwn(crewLabels, station.crew)) return station.crew;
   if (role === 'approval') return 'human';
-  if (role === 'work') return 'ai';
+  if (role === 'work' || role === 'planning') return 'ai';
   return 'machine';
 }
 
@@ -82,7 +84,7 @@ function resolveScene(run) {
       ['findings', 'unavailable'].includes(review?.status);
     const artifacts = visit.artifacts ?? (data?.uses === 'factory.await-selection' ? history[index - 1]?.artifacts : undefined);
     if (data?.role === 'work') {
-      workpiece = ['running', 'failed', 'interrupted'].includes(visit.status) ? 'assembly' :
+      workpiece = data.uses === 'sprowi.implement' || visit.status !== 'passed' ? 'assembly' :
         run.workflow === 'discovery' ? 'concept' : 'ready';
     }
     if (data?.role === 'stop' && workpiece !== 'plan') workpiece = 'halt';
@@ -97,7 +99,7 @@ function resolveScene(run) {
       const target = stations.get(route.to);
       return target && target.role !== 'stop' && !main.has(target.id);
     });
-    const primary = routes.find(([outcome]) => /^(passed|approved|selected|completed|prepared|ready|succeeded)$/.test(outcome));
+    const primary = routes.find(([outcome]) => /^(passed|patched|approved|selected|completed|prepared|ready|succeeded)$/.test(outcome));
     head = stations.get((primary ?? routes[0])?.[1]?.to);
   }
   const spine = [...main].map(id => stations.get(id));
@@ -135,7 +137,7 @@ function renderHall(scene, run, summary) {
     html, selected: pallet, workpiece: current?.workpiece ?? 'plan', flight: launch,
     live: run.status === 'running', name: run.name,
     labelOf: station => station.label ?? station.id,
-    shortOf: station => floorLabels[station.uses] ?? station.label ?? station.id,
+    shortOf: station => station.look?.short ?? floorLabels[station.uses] ?? station.label ?? station.id,
     stateOf: station => station.last?.status ?? 'pending',
     hrefOf,
   });
@@ -145,7 +147,7 @@ function renderHall(scene, run, summary) {
   const controls = `<div class="replay" hidden data-replay><button type="button" data-action="overview">Whole hall</button>${playback}<button type="button" data-action="details">Station details</button></div>`;
   return `<div class="scene-heading">
     <p class="scene-meta" data-scene-meta>${html(meta)}</p><h1>${html(run.title || run.name || 'Factory run')}</h1>
-    <p class="scene-state" data-scene-state data-state="${valueStatus(run.status, 'ready')}">${summary}</p><p class="scene-output" data-scene-output>${html(current?.output ?? '')}</p>
+    <p class="scene-state" data-scene-state data-state="${valueStatus(run.status, 'ready')}">${summary}</p><p class="scene-output" data-scene-output>${html(current?.output ?? '')}</p>${renderNext(run)}
   </div>
   <div class="hall-stage" data-yaml="shown"><button type="button" class="yaml-toggle" data-action="yaml" aria-pressed="true" hidden>Hide YAML</button><div class="hall-viewport" aria-label="Isometric factory floor">
     <div class="hall-canvas" data-density="${scene.columns > 5 ? 'compact' : 'standard'}" style="--scene-ratio:${hall.ratio};--scene-aspect:${hall.aspect}">
@@ -158,7 +160,7 @@ function renderTimeline(scene, run) {
   if (!scene.visits.length) return '';
   const entries = scene.visits.map(visit => {
     const name = visit.data?.label ?? visit.station;
-    const timeLabel = elapsed(visit, run);
+    const timeLabel = [visit.round > 1 && `Round ${visit.round}`, elapsed(visit, run)].filter(Boolean).join(' · ');
     return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}"${visit === scene.current ? ' aria-current="step"' : ''}>
       <span class="visit-dot" data-state="${visit.status}" aria-hidden="true"></span><span class="visit-name">${html(name)}</span><span class="visit-meta">${labels[visit.status]}${timeLabel ? ` · ${timeLabel}` : ''}</span><span class="visit-output">${html(visit.output)}</span></a></li>`;
   }).join('');
@@ -178,19 +180,75 @@ function renderChecks(checks) {
   if (!Array.isArray(checks) || !checks.length) return '';
   return `<div class="checks"><h4>Checks</h4><ul>${checks.map(check => {
     const status = valueStatus(check.status);
-    return `<li><span class="visit-dot" data-state="${status}" aria-hidden="true"></span><strong>${html(check.label)}</strong><span>${labels[status]}</span>${check.detail ? `<p>${html(check.detail)}</p>` : ''}</li>`;
+    return `<li><span class="visit-dot" data-state="${status}" aria-hidden="true"></span><strong>${html(check.label)}</strong><span>${labels[status]}${check.duration ? ` · ${html(check.duration)}` : ''}</span>${check.detail ? `<p>${html(check.detail)}</p>` : ''}</li>`;
   }).join('')}</ul></div>`;
 }
 
-function renderInspector(scene, run, prefix) {
+const numbers = new Intl.NumberFormat('en');
+
+function usageLabel(usages) {
+  const sum = key => usages.reduce((total, usage) => total + (Number(usage[key]) || 0), 0);
+  const cost = sum('costUsd');
+  return [`${numbers.format(sum('totalTokens'))} tokens`, cost && `${cost.toFixed(2)} USD`].filter(Boolean).join(' · ');
+}
+
+// What the owner can do now, and what the run has cost so far.
+function renderNext(run) {
+  const usages = (run.visits ?? []).flatMap(visit => visit.usage ? [visit.usage] : []);
+  const delivery = /^https:\/\/[^\s"'<>]+$/.test(run.delivery?.url ?? '') ? run.delivery.url : '';
+  return (run.next ? `<p class="next"><span>${html(run.next.label)}</span><code>${html(run.next.command)}</code></p>` : '') +
+    (delivery ? `<p class="next"><a href="${html(delivery)}">Open the draft pull request</a></p>` : '') +
+    (usages.length ? `<p class="run-usage">${usages.length} model ${usages.length === 1 ? 'call' : 'calls'} · ${usageLabel(usages)}</p>` : '');
+}
+
+// Before verification a scenario is only listed; afterwards it names its proof.
+function renderScenarios(scenarios) {
+  if (!Array.isArray(scenarios) || !scenarios.length) return '';
+  return `<div class="checks"><h4>Scenarios</h4><ul>${scenarios.map(({ id, title, tests }) => {
+    const status = !tests ? 'pending' : tests.length ? 'passed' : 'failed';
+    const word = { pending: 'To prove', passed: 'Proven', failed: 'No passing test' }[status];
+    return `<li><span class="visit-dot" data-state="${status}" aria-hidden="true"></span><strong>${html(title)}</strong><span>${word}</span><p><code>[scenario:${html(id)}]</code>${(tests ?? []).map(test => `<br>${html(test)}`).join('')}</p></li>`;
+  }).join('')}</ul></div>`;
+}
+
+function renderFindings(findings) {
+  if (!Array.isArray(findings) || !findings.length) return '';
+  return `<div class="checks"><h4>Findings</h4><ul>${findings.map(finding => `<li><span class="visit-dot" data-state="findings" aria-hidden="true"></span><strong>${html(finding.rule || 'Finding')}</strong><span>${html(finding.file)}</span>
+    <p>${html(finding.problem)}</p><p>Fix: ${html(finding.fix)}</p></li>`).join('')}</ul></div>`;
+}
+
+const PATCH_LIMIT = 60_000;
+
+function renderPatch(visit, readPatch) {
+  const uses = visit.data?.uses;
+  const path = uses === 'sprowi.implement' ? visit.candidate?.path : uses === 'factory.handoff' ? 'result.patch' : undefined;
+  const patch = path && readPatch?.({ path });
+  if (!patch) return '';
+  const lines = patch.slice(0, PATCH_LIMIT).split('\n').map(line => {
+    const kind = /^(diff |index |\+\+\+|---)/.test(line) ? 'file' : line.startsWith('@@') ? 'hunk' : line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : '';
+    return kind ? `<span class="d-${kind}">${html(line)}</span>` : html(line);
+  }).join('\n');
+  const files = patch.match(/^diff --git /gm)?.length ?? 0;
+  const note = patch.length > PATCH_LIMIT ? '<p class="knob-note">Shortened. The artifact has the whole patch.</p>' : '';
+  return `<details class="evidence"><summary>Patch · ${files} ${files === 1 ? 'file' : 'files'}</summary><pre tabindex="0">${lines}</pre>${note}</details>`;
+}
+
+const renderLog = log => log ? `<details class="evidence" open><summary>Output of the failed check</summary><pre tabindex="0">${html(log)}</pre></details>` : '';
+
+function visitArtifacts(visit) {
+  return visit.data?.uses === 'sprowi.implement' && visit.candidate
+    ? [{ label: 'Candidate patch', path: visit.candidate.path }, ...(visit.artifacts ?? [])] : visit.artifacts;
+}
+
+function renderInspector(scene, run, prefix, readPatch) {
   if (!scene.entry) return '';
   const visits = scene.visits.map(visit => {
     const station = visit.data;
     return `<article class="inspector-card" id="${visit.anchor}" tabindex="-1"${visit === scene.current ? ' data-default' : ''}>
       <div class="section-heading"><h3>${html(station?.label ?? visit.station)}</h3><span class="status-pill" data-state="${visit.status}">${labels[visit.status]}</span></div>
-      <p class="inspector-meta">${[station && crewLabels[station.crew], time(visit.startedAt), time(visit.finishedAt)].filter(Boolean).join(' <span aria-hidden="true">/</span> ')}</p>
+      <p class="inspector-meta">${[station && crewLabels[station.crew], time(visit.startedAt), time(visit.finishedAt), visit.round && `Round ${visit.round}`, visit.usage && usageLabel([visit.usage])].filter(Boolean).join(' <span aria-hidden="true">/</span> ')}</p>
       ${visit.input || visit.output ? `<dl class="io">${visit.input ? `<div><dt>Input</dt><dd>${html(visit.input)}</dd></div>` : ''}${visit.output ? `<div><dt>Output</dt><dd>${html(visit.output)}</dd></div>` : ''}</dl>` : ''}
-      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition, machine: visit.machine })}${renderChecks(visit.checks)}${renderArtifacts(visit.artifacts, prefix)}</article>`;
+      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition, machine: visit.machine })}${renderFindings(visit.findings)}${renderChecks(visit.checks)}${renderLog(visit.log)}${renderScenarios(visit.scenarios)}${renderPatch(visit, readPatch)}${renderArtifacts(visitArtifacts(visit), prefix)}</article>`;
   }).join('');
   const stations = [...scene.stations.values()].map(station => {
     const outcomes = Object.entries(station.on ?? {}).map(([outcome, route]) => {
@@ -205,14 +263,14 @@ function renderInspector(scene, run, prefix) {
   return `<section class="inspector" aria-labelledby="inspector-heading"><h2 id="inspector-heading">Station details</h2>${visits}${stations}</section>`;
 }
 
-function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '', index = false } = {}) {
+function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '', index = false, readPatch } = {}) {
   const status = valueStatus(run.status, 'ready');
   let summary = scene.launch ? 'Verified patch ready' : outcomeMessage[status] ?? labels[status];
   if (status === 'waiting' && scene.current?.data?.uses === 'factory.await-selection') summary = 'Choose an idea to continue';
   return `<section class="run" data-run data-entry="${scene.entry?.index ?? ''}" data-launch="${scene.launch}" aria-label="${html(run.name || 'Factory run')}">
     <nav class="hall-nav" aria-label="Factory navigation">${indexLink}<div>${reportLink}${index || status === 'running' || status === 'waiting' ? '<button type="button" data-action="refresh" hidden>Refresh</button>' : ''}</div></nav>
     <section class="hall" aria-labelledby="hall-heading"><h2 id="hall-heading" class="screen-reader">Factory hall</h2>${renderHall(scene, run, summary)}${renderTimeline(scene, run)}</section>
-    ${renderInspector(scene, run, prefix)}</section>`;
+    ${renderInspector(scene, run, prefix, readPatch)}</section>`;
 }
 
 function renderHistory(runs, prefix = '') {
@@ -483,10 +541,10 @@ function document(title, brand, body) {
 <main class="shell">${body}</main><script>${script}</script></body></html>\n`;
 }
 
-export function renderFactoryReport(run, { artifactPrefix = '', indexPath = '../index.html', reportPath, history = [], monitor = false } = {}) {
+export function renderFactoryReport(run, { artifactPrefix = '', indexPath = '../index.html', reportPath, history = [], monitor = false, readPatch } = {}) {
   const indexLink = `<a class="text-link" href="${html(indexPath)}">Factory overview</a>`;
   const reportLink = reportPath ? `<a class="text-link" href="${html(reportPath)}">Open run report</a>` : '';
-  const body = renderRunBody(run, resolveScene(run), { prefix: html(artifactPrefix), indexLink, reportLink, index: monitor });
+  const body = renderRunBody(run, resolveScene(run), { prefix: html(artifactPrefix), indexLink, reportLink, index: monitor, readPatch });
   return document(run.name ?? 'Factory run', 'Startup Factory', body + renderHistory(history, '../'));
 }
 

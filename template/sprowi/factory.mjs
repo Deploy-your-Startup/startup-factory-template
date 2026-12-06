@@ -7,7 +7,8 @@ import { hubRoot, readJson, registryProjects } from "./lib.mjs";
 import { loadFactory } from "./factory-definition.mjs";
 import { renderFactoryIndex, renderFactoryReport } from "./factory-report.mjs";
 import { generateDiscoveryPreview, prepareDiscovery } from "./discovery.mjs";
-import { buildFeature, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
+import { buildFeature, openBrief, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
+import { chooseModel, closeLine, grantResume, handOffCandidate, lineActions, resumePoint } from "./factory-line.mjs";
 import { selectIdea } from "./experiment.mjs";
 
 const playbook = join(hubRoot, "factory.yaml");
@@ -34,6 +35,8 @@ const help = `The Startup Factory
   scripts/sprowi.sh factory run discovery [--for <startup>] [--engine <name>] [--research-file <json>]
   scripts/sprowi.sh factory run feature --for <startup> --task <task>
   scripts/sprowi.sh factory approve <run-id>    start a feature from its approved brief
+  scripts/sprowi.sh factory resume <run-id> [--rounds <n>]   continue a stopped feature with a fresh budget
+  scripts/sprowi.sh factory deliver <run-id>    push a verified patch and open a draft pull request
   scripts/sprowi.sh factory select <run-id> <idea-file> <experiment-slug>
   scripts/sprowi.sh factory report <run-id> [--open]
 
@@ -73,30 +76,62 @@ function loadRun(id) {
   return { run, directory };
 }
 
-function recoverInterrupted(run) {
-  if (run.status !== "running" || !Number.isSafeInteger(run.pid) || run.pid <= 0) return false;
+function hasExited(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try {
-    process.kill(run.pid, 0);
+    process.kill(pid, 0);
     return false;
   } catch (error) {
-    if (error.code !== "ESRCH") return false;
+    return error.code === "ESRCH";
   }
-  run.status = "interrupted";
-  run.finishedAt = now();
-  const visit = run.visits.at(-1);
-  if (visit?.status === "running") {
-    visit.status = "interrupted";
-    visit.finishedAt = run.finishedAt;
-    visit.detail = "The runner stopped before it recorded an outcome.";
-  }
+}
+
+function recoverInterrupted(run) {
+  if (run.status !== "running" || !hasExited(run.pid)) return false;
+  markInterrupted(run, "The runner stopped before it recorded an outcome.");
   return true;
 }
 
+function markInterrupted(run, detail) {
+  run.status = "interrupted";
+  run.finishedAt = now();
+  const visit = run.visits.at(-1);
+  if (visit?.status !== "running") return;
+  visit.status = "interrupted";
+  visit.finishedAt = run.finishedAt;
+  visit.detail = detail;
+  for (const check of visit.checks ?? []) if (check.status === "running") check.status = "interrupted";
+}
+
+function patchReader(directory) {
+  return ({ path }) => {
+    const local = join(directory, path);
+    return existsSync(local) && lstatSync(local).isFile() ? readFileSync(local, "utf8") : undefined;
+  };
+}
+
 function writeReport(run, directory) {
-  atomicWrite(report(directory), renderFactoryReport(run));
+  atomicWrite(report(directory), renderFactoryReport(run, { readPatch: patchReader(directory) }));
+}
+
+// What the owner can do with the run as it stands now.
+function nextCommand(run) {
+  const uses = run.definition.stations[run.visits.at(-1)?.station]?.uses;
+  const command = (...parts) => ["./scripts/sprowi.sh factory", ...parts].join(" ");
+  if (run.status === "waiting" && uses === "factory.approval") return { label: "Approve the brief", command: command("approve", run.id) };
+  if (run.status === "waiting" && uses === "factory.await-selection") return { label: "Choose an idea", command: command("select", run.id, "<idea-file> <experiment-slug>") };
+  if (run.status === "passed" && uses === "factory.handoff" && !run.delivery) return { label: "Open a draft pull request", command: command("deliver", run.id) };
+  const point = resumePoint(run);
+  if (point) {
+    const station = run.definition.stations[point.station];
+    return { label: "Continue at " + station.label, command: command("resume", run.id) };
+  }
+  return undefined;
 }
 
 function saveRun(run, directory) {
+  run.next = nextCommand(run);
+  if (!run.next) delete run.next;
   atomicWrite(join(directory, "run.json"), JSON.stringify(run, null, 2) + "\n");
   writeReport(run, directory);
 }
@@ -183,6 +218,7 @@ function renderWorkshops(factory, history) {
       reportPath: latest ? "../" + latest.id + "/report.html" : undefined,
       history: scoped,
       monitor: true,
+      readPatch: latest ? patchReader(runDirectory(latest.id)) : undefined,
     }));
     return [{
       label, href, workflow, status, run: latest, definition, playbook,
@@ -226,21 +262,16 @@ function measuredProgress(context, visit) {
   };
 }
 
-// factory.yaml chooses engine and model per model station; --engine and --model
-// override them for one run, and the Sprowi configuration fills what neither sets.
 function modelStation(definition, uses) {
   return Object.values(definition.stations).find((station) => station.uses === uses) ?? {};
 }
 
-function modelSource(options = {}, station = {}) {
-  if (options.engine || options.model) return "run option";
-  return station.engine || station.model ? "factory.yaml" : "Sprowi config";
-}
-
 const stationActions = {
+  ...lineActions,
+
   async "discovery.research"(context, visit) {
-    const proposals = modelStation(context.run.definition, "sprowi.discovery");
-    context.research = await prepareDiscovery({ ...context.options, engine: context.options.engine ?? proposals.engine });
+    const { engine } = chooseModel(context.options, modelStation(context.run.definition, "sprowi.discovery"));
+    context.research = await prepareDiscovery({ ...context.options, engine });
     atomicWrite(join(context.directory, "research.json"), JSON.stringify(context.research.report, null, 2) + "\n");
     visit.artifacts = [file("Research sources", "research.json")];
     return { outcome: "ready" };
@@ -248,9 +279,9 @@ const stationActions = {
 
   async "sprowi.discovery"(context, visit) {
     const station = context.run.definition.stations[visit.station];
-    const model = context.options.model ?? station.model;
+    const { model, source } = chooseModel(context.options, station);
     const { engine } = context.research;
-    visit.machine = { engine: engine.name, model: model ?? engine.model, source: modelSource(context.options, station) };
+    visit.machine = { engine: engine.name, model: model ?? engine.model, source };
     checkpoint(context);
     const result = await generateDiscoveryPreview({
       options: { ...context.options, model, budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
@@ -275,22 +306,30 @@ const stationActions = {
   },
 
   "feature.prepare"(context, visit) {
-    const build = modelStation(context.run.definition, "sprowi.feature");
+    const { engine, model, source } = chooseModel(context.options, modelStation(context.run.definition, "sprowi.feature"));
     context.run.feature = prepareFeature({
-      ...context.options,
-      engine: context.options.engine ?? build.engine,
-      model: context.options.model ?? build.model,
-      budget: context.run.definition.budget,
+      ...context.options, engine, model, budget: context.run.definition.budget, definition: context.run.definition,
     }, context.directory);
-    context.run.feature.machine.source = modelSource(context.options, build);
+    context.run.feature.machine.source = source;
+    context.run.overrides = { engine: context.options.engine, model: context.options.model };
     context.run.title = context.run.feature.title;
     visit.detail = context.run.feature.provenance;
     visit.artifacts = [file("Brief", "brief/task.md")];
+    if (existsSync(join(context.directory, "brief/acceptance-tests.md"))) visit.artifacts.push(file("Scenarios", "brief/acceptance-tests.md"));
+    visit.scenarios = context.run.feature.scenarios;
     return { outcome: "ready" };
   },
 
-  "factory.approval"() {
-    return { state: "waiting", detail: "Review the pinned brief and approve this run to let Sprowi build it." };
+  "factory.approval"({ run }, visit) {
+    const open = run.visits.at(-2)?.findings ?? [];
+    visit.findings = open;
+    visit.artifacts = run.visits.find((item) => item.artifacts?.some(({ path }) => path === "brief/task.md"))?.artifacts;
+    return {
+      state: "waiting",
+      detail: open.length
+        ? "The plan review left " + open.length + " open point(s). Approve the brief as it is, or edit the task and start a new run."
+        : "Review the pinned brief and approve this run to let Sprowi build it.",
+    };
   },
 
   async "sprowi.feature"(context, visit) {
@@ -306,17 +345,42 @@ const stationActions = {
   },
 
   "factory.handoff"(context, visit) {
-    visit.artifacts = [file("Verified patch", "implementation/result.patch"), file("Result", "implementation/result.json")];
+    if (context.run.work?.candidate) visit.artifacts = handOffCandidate(context);
+    else visit.artifacts = [file("Verified patch", "implementation/result.patch"), file("Result", "implementation/result.json")];
     return { state: "passed", detail: "The checked change is ready as a local patch." };
   },
 
-  "factory.stop"(_context, visit) {
-    return { state: "failed", detail: "The line stopped. Check " + visit.input.toLowerCase() + " at the preceding station." };
+  "factory.stop"({ run }, visit) {
+    const kept = resumePoint({ ...run, status: "failed" }) ? " The work so far is kept, so you can continue this run." : "";
+    return { state: "failed", detail: "The line stopped. Check " + visit.input.toLowerCase() + " at the preceding station." + kept };
   },
 };
 
+const settled = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+const visitStatus = { findings: "findings", retry: "retry", exhausted: "failed", failed: "failed" };
+
+// Stopping a line by hand keeps its candidate: the station that was working is
+// marked as interrupted and its sandboxes are removed before the process ends.
+async function operate(context, stationId, incoming) {
+  const line = Object.values(context.run.definition.stations).some(({ uses }) => uses === "sprowi.implement");
+  const interrupt = () => { context.interrupted = true; };
+  const signals = line ? ["SIGINT", "SIGTERM"] : [];
+  for (const signal of signals) process.on(signal, interrupt);
+  try {
+    await execute(context, stationId, incoming);
+  } finally {
+    closeLine(context);
+    for (const signal of signals) process.off(signal, interrupt);
+  }
+}
+
+function stopStation(definition) {
+  return Object.entries(definition.stations).find(([, station]) => station.uses === "factory.stop")?.[0];
+}
+
 async function execute(context, stationId, incoming) {
   const { run } = context;
+  context.checkpoint = () => checkpoint(context);
   while (stationId) {
     const station = run.definition.stations[stationId];
     const visit = { id: run.visits.length + 1, station: stationId, startedAt: now(), status: "running", input: incoming };
@@ -335,11 +399,19 @@ async function execute(context, stationId, incoming) {
           return existsSync(local) && lstatSync(local).isFile() ? [file("Sprowi " + name, path)] : [];
         });
       }
-      result = { outcome: "failed", state: "failed", detail: error.message };
+      result = { outcome: "failed", state: "failed", detail: error.message, broken: true };
     }
-    const edge = station.on?.[result.outcome];
+    await settled();
+    if (context.interrupted && station.on) {
+      markInterrupted(run, "You stopped the line here.");
+      checkpoint(context);
+      throw new Error("Stopped at " + station.label + "." + (run.next ? " Continue with: " + run.next.command : ""));
+    }
+    // A station that broke says nothing about the candidate, so it never goes to rework.
+    const edge = result.broken && station.uses === "sprowi.verify"
+      ? { to: stopStation(run.definition), artifact: "Station error" } : station.on?.[result.outcome];
     visit.detail = result.detail ?? visit.detail;
-    visit.status = result.state === "waiting" ? "waiting" : result.outcome === "failed" || result.state === "failed" ? "failed" : "passed";
+    visit.status = result.state === "waiting" || result.state === "failed" ? result.state : visitStatus[result.outcome] ?? "passed";
     if (visit.status !== "waiting") visit.finishedAt = now();
     if (edge) visit.output = edge.artifact;
 
@@ -347,7 +419,11 @@ async function execute(context, stationId, incoming) {
       run.status = result.state ?? "passed";
       if (run.status !== "waiting") run.finishedAt = now();
       checkpoint(context);
-      if (run.status === "failed") throw new Error(run.visits.at(-2)?.detail ?? visit.detail ?? "Factory run failed.");
+      if (run.status === "failed") {
+        const reason = run.visits.at(-2)?.detail ?? visit.detail ?? "Factory run failed.";
+        throw new Error(reason + (run.next ? "\nContinue with: " + run.next.command : ""));
+      }
+      if (run.next) console.log(run.next.label + ": " + run.next.command);
       return;
     }
     stationId = edge.to;
@@ -375,18 +451,83 @@ async function start(factory, workflow, options) {
   console.log("FACTORY_HALL " + index);
   console.log("FACTORY_REPORT " + report(directory));
   if (options.open || process.stdout.isTTY) openBrowser(index);
-  await execute(context, definition.entry, "Run requested");
+  await operate(context, definition.entry, "Run requested");
 }
 
 function actionLock(directory) {
   const lock = join(directory, "decision.lock");
+  const holder = join(lock, "pid");
   try {
     mkdirSync(lock, { mode: 0o700 });
   } catch (error) {
-    if (error.code === "EEXIST") throw new Error("Another decision is in progress for this run.");
-    throw error;
+    if (error.code !== "EEXIST") throw error;
+    // A runner that was killed leaves its lock behind.
+    if (!existsSync(holder) || !hasExited(Number(readFileSync(holder, "utf8")))) {
+      throw new Error("Another decision is in progress for this run.");
+    }
+    rmSync(lock, { recursive: true, force: true });
+    mkdirSync(lock, { mode: 0o700 });
   }
+  writeFileSync(holder, String(process.pid), { mode: 0o600 });
   return () => rmSync(lock, { recursive: true, force: true });
+}
+
+// The hub's playbook may be mid-edit; a recorded run still continues.
+function loadHubFactory(run) {
+  try {
+    return loadFactory(playbook);
+  } catch {
+    return { name: run.name, workflows: { [run.workflow]: run.definition } };
+  }
+}
+
+async function resume(id, rounds) {
+  const directory = runDirectory(id);
+  loadRun(id);
+  const unlock = actionLock(directory);
+  try {
+    const { run } = loadRun(id);
+    recoverInterrupted(run);
+    const point = resumePoint(run);
+    if (!point) {
+      throw new Error(run.status === "running" ? "This run is still working."
+        : "Nothing to continue in this run. It can continue after it stopped at a plan review, build, check or review station.");
+    }
+    grantResume(run, rounds);
+    run.resumes = [...(run.resumes ?? []), { at: now(), station: point.station, visit: run.visits.length + 1 }];
+    run.status = "running";
+    run.pid = process.pid;
+    delete run.finishedAt;
+    const context = { factory: loadHubFactory(run), run, directory };
+    checkpoint(context);
+    console.log("FACTORY_REPORT " + report(directory));
+    await operate(context, point.station, point.input);
+  } finally {
+    unlock();
+  }
+}
+
+async function deliver(id) {
+  const directory = runDirectory(id);
+  loadRun(id);
+  const unlock = actionLock(directory);
+  try {
+    const { run } = loadRun(id);
+    if (run.delivery) throw new Error("Already delivered: " + run.delivery.url);
+    if (run.status !== "passed" || run.definition.stations[run.visits.at(-1)?.station]?.uses !== "factory.handoff") {
+      throw new Error("Only a run with a verified patch can be delivered.");
+    }
+    const line = Boolean(run.work?.candidate);
+    const patchPath = join(directory, line ? "result.patch" : "implementation/result.patch");
+    if (line && sha256(readFileSync(patchPath)) !== run.work.candidate.sha256) throw new Error("The verified patch changed after the handoff.");
+    const { project, config, taskDirectory } = openBrief(run.feature, directory, run.definition.budget);
+    const result = { ...readJson(join(directory, line ? "result.json" : "implementation/result.json")), task: run.feature.task };
+    const { publishPatch } = await import("./publish.mjs");
+    run.delivery = await publishPatch({ project, config, taskDirectory, patchPath, result });
+    checkpoint({ factory: loadHubFactory(run), run, directory });
+  } finally {
+    unlock();
+  }
 }
 
 async function decide(id, action, ideaFile, slug) {
@@ -401,13 +542,7 @@ async function decide(id, action, ideaFile, slug) {
     if (run.status !== "waiting" || station?.uses !== expected) {
       throw new Error("Run is not waiting for " + action + ".");
     }
-    let factory;
-    try {
-      factory = loadFactory(playbook);
-    } catch {
-      factory = { name: run.name, workflows: { [run.workflow]: run.definition } };
-    }
-    const context = { factory, run, directory };
+    const context = { factory: loadHubFactory(run), run, directory };
     if (action === "select") {
       const idea = run.ideas.find((item) => item.file === ideaFile);
       if (!idea) throw new Error("Choose an idea filename from this run's shortlist.");
@@ -431,7 +566,7 @@ async function decide(id, action, ideaFile, slug) {
     run.status = "running";
     run.pid = process.pid;
     checkpoint(context);
-    await execute(context, edge.to, edge.artifact);
+    await operate(context, edge.to, edge.artifact);
   } finally {
     unlock();
   }
@@ -464,6 +599,17 @@ export async function factoryCommand(args) {
   }
   if (action === "approve" && rest.length === 1 || action === "select" && rest.length === 3) {
     await decide(rest[0], action, rest[1], rest[2]);
+    return;
+  }
+  if (action === "resume") {
+    const { positionals, values } = parseArgs({ args: rest, allowPositionals: true, options: { rounds: { type: "string" } } });
+    if (positionals.length !== 1) throw new Error(help);
+    if (values.rounds !== undefined && !/^[1-5]$/.test(values.rounds)) throw new Error("--rounds takes a number from 1 to 5.");
+    await resume(positionals[0], values.rounds && Number(values.rounds));
+    return;
+  }
+  if (action === "deliver" && rest.length === 1) {
+    await deliver(rest[0]);
     return;
   }
   const factory = loadFactory(playbook);

@@ -22,6 +22,12 @@ export function feedbackDocument(round, maxRounds, problems) {
     return `${header}\n## The check \`${check}\` failed\n\nCommand: \`${command}\`\n\nIts last ${OUTPUT_TAIL_LINES} lines:\n\n\`\`\`\n${output}\n\`\`\`\n\nThe check ran against a clean checkout with your patch applied, so it reflects\nyour change and nothing else.\n`;
   }
 
+  if (problems.missingScenarios) {
+    return `${header}\n## The checks passed, but not every scenario is proven\n\nNo passing test in the project's JUnit reports carries these IDs:\n\n${problems.missingScenarios
+      .map(({ id, title }) => `- \`[scenario:${id}]\` ${title}`)
+      .join("\n")}\n\nAdd or extend a test that exercises each scenario and put its tag in the test's\nname. A skipped test does not count.\n`;
+  }
+
   if (problems.findings) {
     return `${header}\n## The checks passed, the review did not\n\n${problems.findings
       .map(
@@ -40,6 +46,7 @@ export function feedbackDocument(round, maxRounds, problems) {
 export function problemSignature(problems) {
   if (problems.patchErrors) return `patch:${problems.patchErrors.join("|")}`;
   if (problems.checkFailure) return `check:${problems.checkFailure.check}`;
+  if (problems.missingScenarios) return `scenarios:${problems.missingScenarios.map(({ id }) => id).sort().join("|")}`;
   if (problems.findings) {
     return `review:${problems.findings.map((finding) => `${finding.rule}:${finding.file ?? ""}`).sort().join("|")}`;
   }
@@ -49,6 +56,7 @@ export function problemSignature(problems) {
 export function problemSummary(problems) {
   if (problems.patchErrors) return "the patch policy";
   if (problems.checkFailure) return `the check \`${problems.checkFailure.check}\``;
+  if (problems.missingScenarios) return `${problems.missingScenarios.length} scenario(s) without a passing test`;
   if (problems.findings) return `${problems.findings.length} review finding(s)`;
   return "an unknown problem";
 }

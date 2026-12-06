@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
 // Runs one group of trusted commands from the configuration, in order, and
-// stops at the first failure. Used twice: once to prepare a workspace
-// (setupCommands) and once to verify a patch (acceptanceCommands). The
-// commands come from the hub configuration, never from the agent.
+// stops at the first failure. Used to prepare a workspace (setupCommands) and
+// to verify a patch (acceptanceCommands, one check per call, so the host sees
+// each verdict). The commands come from the hub configuration, never from the
+// agent.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -16,6 +17,7 @@ const { values: options } = parseArgs({
   options: {
     config: { type: "string" },
     group: { type: "string", default: "acceptanceCommands" },
+    only: { type: "string" },
     report: { type: "string" },
   },
 });
@@ -48,7 +50,11 @@ function runCheck(command, args) {
   });
 }
 
-for (const [check, [command, ...args]] of Object.entries(config[options.group] ?? {})) {
+const commands = Object.entries(config[options.group] ?? {})
+  .filter(([check]) => options.only === undefined || check === options.only);
+if (options.only !== undefined && commands.length === 0) throw new Error(`Unknown check ${options.only}.`);
+
+for (const [check, [command, ...args]] of commands) {
   console.log(`--- ${check}: ${[command, ...args].join(" ")}`);
   const { status, output } = await runCheck(command, args);
   if (status !== 0) {

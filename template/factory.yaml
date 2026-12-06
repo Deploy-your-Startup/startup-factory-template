@@ -35,32 +35,66 @@ workflows:
 
   feature:
     entry: prepare
-    maxRounds: 2
+    maxRounds: 3
     budget:
-      claude: { costUsd: 3 }
+      claude: { costUsd: 5 }
     stations:
       prepare:
         uses: feature.prepare
         label: Check the brief and startup interface
         crew: machine
         on:
-          ready: { to: approve, artifact: Pinned brief and checks }
+          ready: { to: plan-review, artifact: Pinned brief and checks }
           failed: { to: stop, artifact: Preflight findings }
+      plan-review:
+        uses: sprowi.plan-review
+        label: Review the plan
+        crew: ai
+        engine: claude
+        model: claude-sonnet-5-5
+        on:
+          passed: { to: approve, artifact: Reviewed brief }
+          findings: { to: approve, artifact: Brief with open points }
+          failed: { to: stop, artifact: Plan review failure }
       approve:
         uses: factory.approval
         label: Approve the brief
         crew: human
         on:
-          approved: { to: build, artifact: Approved brief }
-      build:
-        uses: sprowi.feature
-        label: Build, check and review
+          approved: { to: implement, artifact: Approved brief }
+      implement:
+        uses: sprowi.implement
+        label: Build the change
         crew: ai
         engine: claude
         model: claude-haiku-5-5
         on:
+          patched: { to: verify, artifact: Candidate patch }
+          failed: { to: stop, artifact: Build failure }
+      verify:
+        uses: sprowi.verify
+        label: Run checks and prove scenarios
+        crew: machine
+        on:
+          passed: { to: review, artifact: Checked patch and test evidence }
+          failed: { to: rework, artifact: Failed check or unproven scenario }
+      review:
+        uses: sprowi.review
+        label: Review the change
+        crew: ai
+        engine: claude
+        model: claude-sonnet-5-5
+        on:
           passed: { to: handoff, artifact: Verified patch }
-          failed: { to: stop, artifact: Build or review findings }
+          findings: { to: rework, artifact: Review findings }
+          failed: { to: stop, artifact: Review failure }
+      rework:
+        uses: factory.rework
+        label: Rework
+        crew: machine
+        on:
+          retry: { to: implement, artifact: Feedback for the next round }
+          exhausted: { to: stop, artifact: Open problem after the last round }
       handoff:
         uses: factory.handoff
         label: Verified patch ready
