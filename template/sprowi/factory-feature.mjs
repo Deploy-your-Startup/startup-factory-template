@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveProject, validateConfig } from "./lib.mjs";
 import { configWithBudget, loadFactoryYaml, parseFactoryYaml } from "./factory-definition.mjs";
 import { readScenarios } from "./factory-scenarios.mjs";
+import { pinSkills, resolveSkills } from "./factory-skills.mjs";
 import { describeSettings, stationTuning, tuneStation } from "./factory-settings.mjs";
 
 const interfaceFile = "startup-interface.yaml";
@@ -169,14 +170,14 @@ const planInstructions = "sprowi/plan-review.default.md";
 const reviewsPlan = (definition) => Object.values(definition?.stations ?? {}).some((station) => station.uses === "sprowi.plan-review");
 
 // Everything that shapes a run besides its task and the startup's code.
-function featureSettings({ project, manifest, config, definition, overrides, review }) {
+function featureSettings({ workflow, project, manifest, config, definition, overrides, review, skills }) {
   const profile = join(hubRoot, profilePath(project));
   const policy = manifest?.resources["testing.review-policy"];
   const product = manifest?.resources["product.context"];
   const agents = repositoryInstructions(project);
   const own = (path) => project.name + "/" + path;
   return describeSettings({
-    workflow: "feature", definition, config, overrides,
+    workflow, definition, config, overrides, skills,
     profile: existsSync(profile) ? { path: profilePath(project), values: readJson(profile) } : undefined,
     commandsPath: manifest ? own(interfaceFile) : profilePath(project),
     documents: [
@@ -190,12 +191,14 @@ function featureSettings({ project, manifest, config, definition, overrides, rev
 }
 
 // The settings the next run of a startup would get, without preparing one.
-export function nextFeatureSettings(name, definition) {
+export function nextFeatureSettings(name, workflow, definition) {
   const project = checkout(name);
   const manifest = readStartupInterface(project);
   const config = configuration(project, manifest, definition.budget);
   resolveLine(definition, config, project, "");
-  return featureSettings({ project, manifest, config, definition, overrides: {}, review: reviewInstructions(project) });
+  return featureSettings({
+    workflow, project, manifest, config, definition, overrides: {}, review: reviewInstructions(project), skills: resolveSkills(definition, project),
+  });
 }
 
 export function prepareFeature(options, directory) {
@@ -209,6 +212,7 @@ export function prepareFeature(options, directory) {
   }
   const manifest = readStartupInterface(project);
   const config = configuration(project, manifest, options.budget);
+  const skills = resolveSkills(options.definition, project);
   const source = join(hubRoot, "sprowi/tasks", project.name, options.task);
   const target = join(directory, "brief");
   mkdirSync(target, { mode: 0o700 });
@@ -246,7 +250,10 @@ export function prepareFeature(options, directory) {
     project: project.name, revision: project.revision, task: options.task, title: heading?.slice(0, 120) ?? options.task,
     provenance: project.name + " · " + project.revision.slice(0, 12) + " · " + sources +
       " · checks: " + Object.keys(config.acceptanceCommands).join(", "),
-    settings: featureSettings({ project, manifest, config, definition: options.definition, overrides: options.overrides, review }),
+    settings: featureSettings({
+      workflow: options.workflow, project, manifest, config, definition: options.definition, overrides: options.overrides, review, skills,
+    }),
+    skills: pinSkills(skills, directory),
     configDigest: digest(JSON.stringify(config)),
     scenarios,
     inputNames,
@@ -269,9 +276,9 @@ export function openBrief(brief, directory, budget) {
 }
 
 // A station that builds, checks and reviews on its own.
-export async function buildFeature(brief, directory, { station, overrides, rounds, budget, onStart, onProgress }) {
+export async function buildFeature(brief, directory, { station, skills, overrides, rounds, budget, onStart, onProgress }) {
   const { project, config, taskDirectory } = openBrief(brief, directory, budget);
-  const { engine, machine } = tuneStation(config, overrides, station);
+  const { engine, machine } = tuneStation(config, overrides, station, skills);
   onStart(machine);
   const { runLoop } = await import("./run-local.mjs");
   let reviewedRound;
@@ -282,7 +289,7 @@ export async function buildFeature(brief, directory, { station, overrides, round
   const outputDirectory = join(directory, "implementation");
   const result = await runLoop({
     projectName: project.name, taskDirectory, rounds, onProgress: progress, outputDirectory,
-    engineName: engine.name, model: engine.model, tuning: stationTuning(station), publish: false,
+    engineName: engine.name, model: engine.model, tuning: stationTuning(station, skills), publish: false,
     configuration: config, expectedRevision: project.revision,
   });
   const passed = result.status === "verified" && reviewedRound === result.rounds && readFileSync(join(outputDirectory, "result.patch")).length > 0;

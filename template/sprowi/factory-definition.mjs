@@ -23,6 +23,8 @@ const handlers = {
   "factory.handoff": { receives: ["patch"], outcomes: {} },
   "factory.stop": { receives: ["failure", "problem"], outcomes: {} },
 };
+// A workflow's first station decides what it works on, not the workflow's name.
+export const workflowKind = (definition) => (definition?.stations?.[definition.entry]?.uses === "discovery.research" ? "discovery" : "feature");
 export const isModelStation = (uses) => Boolean(handlers[uses]?.model);
 export const stationIcons = ["draft", "scan", "stamp", "build", "flask", "lens", "shield", "wrench", "launch", "stop", "package"];
 
@@ -96,7 +98,7 @@ function validateBudget(budget, location) {
   }
 }
 
-const modelSettings = ["engine", "model", "effort", "maxSteps", "instructions"];
+const modelSettings = ["engine", "model", "effort", "maxSteps", "instructions", "skills"];
 const efforts = ["none", "low", "medium", "high", "xhigh", "max"];
 // Codex and Copilot have no option that ends a call after a number of steps.
 export const stepEngines = ["claude", "opencode"];
@@ -110,7 +112,7 @@ function validateModelSettings(station, location) {
   if (station.model !== undefined && (typeof station.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(station.model))) {
     throw new Error(location + ".model: expected a model name of 1–120 characters.");
   }
-  const { engine, effort, maxSteps, instructions } = station;
+  const { engine, effort, maxSteps, instructions, skills } = station;
   const levels = engine === "claude" ? efforts.slice(1) : efforts;
   if (effort !== undefined && !levels.includes(effort)) throw new Error(location + ".effort: use one of " + levels.join(", ") + ".");
   if (maxSteps !== undefined) {
@@ -119,6 +121,10 @@ function validateModelSettings(station, location) {
   }
   if (instructions !== undefined && (typeof instructions !== "string" || !instructions.trim() || instructions.length > 8000)) {
     throw new Error(location + ".instructions: expected a text of 1–8000 characters.");
+  }
+  if (skills !== undefined && (!Array.isArray(skills) || !skills.length || skills.length > 8 || new Set(skills).size !== skills.length ||
+    skills.some((name) => typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)))) {
+    throw new Error(location + ".skills: list 1–8 skill names once each, for example [deploy-your-startup].");
   }
 }
 

@@ -199,6 +199,7 @@ with `costUsd`, `tokens` or `credits`:
         maxSteps: 60
         instructions: |
           Write the failing test first.
+        skills: [deploy-your-startup]
 ```
 
 | Setting | Effect |
@@ -206,6 +207,37 @@ with `costUsd`, `tokens` or `credits`:
 | `effort` | how long the model thinks: `none`, `low`, `medium`, `high`, `xhigh` or `max`; the model has to support the level, and Claude has no `none` |
 | `maxSteps` | ends a call after this many steps, with Claude and OpenCode only |
 | `instructions` | a text every model call of this station gets, in addition to the review instructions and the startup's `AGENTS.md` |
+| `skills` | up to eight agent skills this station reads before it starts |
+
+### Give a station skills
+
+Name a skill by its folder. The Factory takes the first `SKILL.md` it finds:
+
+1. in the startup at the pinned commit: `skills/`, `.agents/skills/`, `.claude/skills/`
+2. in the same folders of the hub
+3. among your installed skills, such as `~/.agents/skills/` and `~/.claude/skills/`
+
+A missing skill stops the run before the first model call. The run keeps a copy
+of each skill. You read it at the approval, and the station works with exactly
+that text. A changed skill counts as a changed setting in the comparison. The
+sandbox sees only the skills its station names, never your other installed ones.
+
+A skill gives knowledge, not access. The `deploy-your-startup` skill tells the
+build how these startups are structured, but the sandbox has no `startup` CLI,
+no Vault password and no server. Deploying stays your step after the handoff.
+
+### Add another line
+
+`workflows` can hold lines with names of your choice, such as `bugfix` with
+fewer stations. A line that starts with `feature.prepare` takes a startup task:
+
+```bash
+./scripts/sprowi.sh factory run bugfix --for <startup> --task <task> --open
+```
+
+Each line of a startup has its own hall and its own comparison.
+
+### See and override the settings
 
 What the YAML leaves out comes from `sprowi/config.default.json`, which also
 holds the credentials' Keychain services. `--engine` and `--model` override the

@@ -26,8 +26,9 @@ export function publish({ directory }, visit, { kind, label, path, content, ...f
 export const publishJson = (context, visit, { value, ...output }) =>
   publish(context, visit, { ...output, path: "handoffs/" + visitName(visit) + ".json", content: JSON.stringify(value, null, 2) + "\n" });
 
-// The outputs a station works with. `earlier` are the visits before it.
-export function receivedBy(uses, earlier) {
+// The outputs a station works with. `earlier` are the visits before it. The
+// owner approves every skill of the line, a model station gets only its own.
+export function receivedBy({ uses, skills = [] }, earlier) {
   const made = earlier.flatMap((visit) => (visit.outputs ?? []).filter((output) => output.from === visit.id));
   const brief = made.filter(({ kind }) => kind === "brief");
   // Instructions for one kind of reviewer reach nobody else.
@@ -47,5 +48,6 @@ export function receivedBy(uses, earlier) {
     "sprowi.review": () => [...task("brief/review.md"), ...some(candidate), ...passed("evidence")],
     "factory.handoff": () => (candidate ? [candidate, ...passed("evidence"), ...passed("review")] : earlier.at(-1)?.outputs ?? []),
   }[uses];
-  return inputs ? inputs() : earlier.at(-1)?.outputs ?? [];
+  const pinned = made.filter(({ kind, name }) => kind === "skill" && (uses === "factory.approval" || skills.includes(name)));
+  return [...(inputs ? inputs() : earlier.at(-1)?.outputs ?? []).filter(({ kind }) => kind !== "skill"), ...pinned];
 }
