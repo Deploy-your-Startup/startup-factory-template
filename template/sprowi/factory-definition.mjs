@@ -17,7 +17,7 @@ const handlers = {
   "sprowi.plan-review": { receives: ["brief"], outcomes: { passed: "brief", findings: "brief", failed: "failure" }, model: true },
   "factory.approval": { receives: ["brief"], outcomes: { approved: "approved brief" } },
   "sprowi.feature": { receives: ["approved brief"], outcomes: { passed: "patch", failed: "failure" }, model: true },
-  "sprowi.implement": { receives: ["approved brief", "feedback"], outcomes: { patched: "candidate", failed: "failure" }, model: true },
+  "sprowi.implement": { receives: ["approved brief", "feedback", "candidate"], outcomes: { patched: "candidate", failed: "failure" }, model: true },
   "sprowi.verify": { receives: ["candidate", "checked candidate"], outcomes: { passed: "checked candidate", failed: "problem" } },
   "sprowi.review": { receives: ["checked candidate", "patch"], outcomes: { passed: "patch", findings: "problem", failed: "failure" }, model: true },
   "factory.rework": { receives: ["problem"], outcomes: { retry: "feedback", exhausted: "failure" } },
