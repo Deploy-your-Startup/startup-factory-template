@@ -34,8 +34,8 @@ light up once the run has visited them, the lamp blinks green while a station
 runs, the block turns yellow when it waits for you, and the lamp turns red when
 it failed. The rocket on its sled shows the workpiece: an outline while the
 brief is planned, a hull after the build, fins and nose as checks and reviews
-pass, and grey after a stop. Work that is sent back drives the way back and loses
-them again.
+pass, and grey after a stop. Several build stations share the hull in line order.
+Work that is sent back drives the way back and loses the parts that are made again.
 
 The blocks rise when you first open a run. The open hall then follows the line:
 the rocket drives to each new station, which works on it. When the patch is

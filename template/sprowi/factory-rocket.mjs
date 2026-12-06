@@ -1,11 +1,15 @@
 // The rocket on its sled: the workpiece of a run, with everything that happens
 // to it. It is drawn once above the hall, in the hall's units, with the sled at
 // 0/0. Data attributes on the pallet choose what shows:
-//   data-workpiece and data-parts   what it is and how far it is built (0 to 4)
+//   data-workpiece and data-parts   what it is and the parts it has, by name
 //   data-work with data-working     the tool of the station it stands at
+//   data-adds with data-working     the parts this station is making
 //   data-countdown, data-ignition, data-flight and data-finale   the way out
 
 const SILHOUETTE = 'M0 -64C7 -56 10 -49 10 -44L10 -24L19 -6L10 -10L8 -4L-8 -4L-10 -10L-19 -6L-10 -24L-10 -44C-10 -49 -7 -56 0 -64Z';
+// The hull from the bottom up, then what checks and reviews add.
+export const hullParts = ['base', 'core', 'top'];
+export const rocketParts = [...hullParts, 'fins', 'nose'];
 export const ROCKET_BOX = { x: -46, y: -150, w: 92, h: 168 };
 
 const star = (x, y, size, index) => `<path class="spark-star" style="--i:${index}" d="M${x} ${y - size}l${size / 4} ${size * .75} ${size * .75} ${size / 4}-${size * .75} ${size / 4}-${size / 4} ${size * .75}-${size / 4}-${size * .75}-${size * .75}-${size / 4} ${size * .75}-${size / 4}z"/>`;
@@ -40,10 +44,11 @@ export function renderRocket() {
     <g class="rocket"><g class="shell"><g transform="translate(0 -4) scale(1.9)">
       <path class="flame" d="M-6 -4Q0 22 6 -4Z"/>
       <path class="holo" d="${SILHOUETTE}"/>
-      <g class="part part-3"><path class="red" d="M-10 -24L-19 -6L-10 -10Z"/><path class="red" d="M10 -24L19 -6L10 -10Z"/></g>
-      <g class="part part-1"><path class="darkp" d="M-6 -10H6L8 -4H-8Z"/><path class="white" d="M-10 -27H10V-10H-10Z"/></g>
-      <g class="part part-2"><path class="white" d="M-10 -44.5H10V-26.5H-10Z"/><path class="red" d="M-10 -28H10V-25.5H-10Z"/></g>
-      <g class="part part-4"><path class="red" d="M0 -64C7 -56 10 -49 10 -44L-10 -44C-10 -49 -7 -56 0 -64Z"/><circle class="glass" cx="0" cy="-35" r="4"/></g>
+      <g class="part part-fins"><path class="red" d="M-10 -24L-19 -6L-10 -10Z"/><path class="red" d="M10 -24L19 -6L10 -10Z"/></g>
+      <g class="part part-base"><path class="darkp" d="M-6 -10H6L8 -4H-8Z"/><path class="white" d="M-10 -22H10V-10H-10Z"/></g>
+      <g class="part part-core"><path class="white" d="M-10 -33.5H10V-21.5H-10Z"/><path class="red" d="M-10 -28H10V-25.5H-10Z"/></g>
+      <g class="part part-top"><path class="white" d="M-10 -44.5H10V-33H-10Z"/></g>
+      <g class="part part-nose"><path class="red" d="M0 -64C7 -56 10 -49 10 -44L-10 -44C-10 -49 -7 -56 0 -64Z"/><circle class="glass" cx="0" cy="-35" r="4"/></g>
     </g></g></g>
     <g class="fireworks">${burst(-74, 34, 1, 'gold', 0)}${burst(58, 18, 1.25, 'mint', 1)}${burst(-8, 92, .9, 'rose', 2)}</g>
     ${Object.entries(tools).map(([name, drawing]) => `<g class="tool tool-${name}">${drawing}</g>`).join('')}${board}</svg>`;
@@ -62,11 +67,11 @@ export const rocketStyle = `
 .pallet .white { fill: #f5f0e9; } .pallet .red { fill: #d94843; } .pallet .darkp { fill: #2a2d31; } .pallet .glass { fill: #2a3c55; stroke: #9faab7; stroke-width: 1.4; }
 .pallet .rocket { transition: transform 360ms ease, filter 240ms ease; }
 .pallet .part { transition: transform .5s cubic-bezier(.3,1.5,.5,1), opacity .25s; }
-.pallet[data-parts='0'] .part-1 { opacity: 0; transform: translateY(10px); }
-.pallet:is([data-parts='0'], [data-parts='1']) .part-2 { opacity: 0; transform: translate(18px, -10px); }
-.pallet:is([data-parts='0'], [data-parts='1'], [data-parts='2']) .part-3 { opacity: 0; transform: translateY(12px) scaleX(1.7); }
-.pallet:not([data-parts='4']) .part-4 { opacity: 0; transform: translateY(-20px); }
-.pallet:not([data-parts='0']) .holo { opacity: .5; } .pallet[data-parts='4'] .holo { opacity: 0; }
+.pallet .part-base { --from: translateY(10px); } .pallet .part-core { --from: translate(18px, -10px); } .pallet .part-top { --from: translate(-18px, -10px); }
+.pallet .part-fins { --from: translateY(12px) scaleX(1.7); } .pallet .part-nose { --from: translateY(-20px); }
+${rocketParts.map(part => `.pallet:not([data-parts~='${part}']) .part-${part}`).join(', ')} { opacity: 0; transform: var(--from); }
+${rocketParts.map(part => `.pallet[data-working='true'][data-adds~='${part}'] .part-${part}`).join(', ')} { opacity: .55; transform: none; animation: part-fit 1s cubic-bezier(.3,1.2,.5,1) infinite alternate; }
+.pallet[data-parts~='base'] .holo { opacity: .5; } .pallet[data-parts~='nose'] .holo { opacity: 0; }
 .pallet[data-workpiece='concept'] :is(.white, .red) { fill: #9fbddb; } .pallet[data-workpiece='concept'] .shell { opacity: .8; }
 .pallet[data-workpiece='halt'] .rocket { filter: grayscale(1) brightness(.7); transform: rotate(9deg); transform-box: fill-box; transform-origin: 50% 100%; }
 .pallet[data-jolt='true'] .shell { animation: rocket-jolt .5s ease-out; }
@@ -79,6 +84,9 @@ ${Object.keys(tools).map(shows).join(', ')} { display: inline; }
 .pallet .spark-star { fill: #ffe0a0; transform-box: fill-box; transform-origin: center; animation: tool-think 1.6s ease-in-out calc(var(--i) * .3s) infinite backwards; }
 .pallet .press { transform: translateY(-14px); animation: tool-stamp 1.5s ease-in infinite; }
 .pallet .ring { fill: none; stroke: #ffd27b; stroke-width: 2; opacity: 0; transform-box: fill-box; transform-origin: center; animation: tool-ring 1.5s ease-out infinite; }
+/* The arms reach for the first part they add. */
+.pallet .tool-build { transform: translateY(var(--reach, 0)); }
+.pallet[data-adds='base'] { --reach: 26px; } .pallet[data-adds='base core'] { --reach: 14px; } .pallet[data-adds~='top']:not([data-adds~='base']) { --reach: -12px; }
 .pallet .arm-left { transform-origin: -54px 4px; animation: tool-arm .9s ease-in-out infinite alternate; }
 .pallet .arm-right { transform-origin: 58px -50px; animation: tool-arm .7s ease-in-out infinite alternate-reverse; }
 .pallet .sparks path { fill: none; stroke: #ffc454; stroke-width: 2.8; stroke-linecap: round; stroke-dasharray: 10; animation: tool-spark .42s ease-out calc(var(--i) * -.14s) infinite; }
@@ -121,6 +129,7 @@ ${Object.keys(tools).map(shows).join(', ')} { display: inline; }
 @keyframes tool-probe { 0% { fill: #64dba0; } 60%, 100% { fill: #3f444a; } }
 @keyframes tool-lens { 0%, 100% { transform: translate(-12px, -104px); } 25% { transform: translate(14px, -86px); } 50% { transform: translate(-10px, -56px); } 75% { transform: translate(12px, -30px); } }
 @keyframes tool-turn { from { transform: rotate(-16deg); } to { transform: rotate(14deg); } }
+@keyframes part-fit { from { opacity: .15; transform: var(--from); } to { opacity: .8; transform: none; } }
 @keyframes rocket-jolt { 20% { transform: translateX(-7px) rotate(-4deg); } 45% { transform: translateX(6px) rotate(3deg); } 70% { transform: translateX(-3px) rotate(-1deg); } }
 @keyframes rocket-rumble { 50% { transform: translate(1.6px, -1px); } }
 @keyframes rocket-vent { from { transform: translate(0, -2px) scale(.4); opacity: 0; } 25% { opacity: .8; } to { transform: translate(var(--dx), var(--dy)) scale(1.5); opacity: 0; } }

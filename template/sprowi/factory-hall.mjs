@@ -7,7 +7,7 @@
 // [data-site] with --x/--y, [data-edge] with data-taken and [data-pallet].
 // factory-rocket.mjs draws the rocket and what happens to it.
 
-import { ROCKET_BOX, renderRocket } from './factory-rocket.mjs';
+import { ROCKET_BOX, hullParts, renderRocket, rocketParts } from './factory-rocket.mjs';
 
 const C = 0.866;
 const iso = (X, Y, Z = 0) => [(X - Y) * C, (X + Y) * 0.5 - Z];
@@ -91,12 +91,12 @@ function sprowiFigure() {
     <path class="sp-leaf" d="M0 -82Q-9 -89 -11 -80Q-4 -77 0 -82Z"/><path class="sp-leaf-r" d="M0 -84.5Q6 -94 11 -88Q6 -82.5 0 -84.5Z"/>`;
 }
 
-const workpieceParts = { plan: 0, assembly: 2 };
+const workpieceParts = { plan: [], assembly: hullParts };
 
 // Short names on the floor start right of the station and floor paths leave the
 // belt right after them, as in the Gobbo hall. workOf names what moves at the
 // rocket while a station works; working is true while the selected one does.
-export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, workOf = () => 'none', selected, hrefOf, workpiece, parts = workpieceParts[workpiece] ?? 4, working = false, flight, finale = 'liftoff', live, name, sign = 'Startup works' }) {
+export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, workOf = () => 'none', selected, hrefOf, workpiece, parts = workpieceParts[workpiece] ?? rocketParts, adds = [], working = false, flight, finale = 'liftoff', live, name, sign = 'Startup works' }) {
   const route = scene.spine.length ? scene.spine : [scene.entry];
   const onRoute = new Set(route.map(station => station.id));
   const branches = [...scene.stations.values()].filter(station => !onRoute.has(station.id));
@@ -178,7 +178,7 @@ export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, workOf
       <text class="big" x="${n(hx)}" y="${n(hy + 41)}" text-anchor="middle">${html(sign.toUpperCase())}</text>
       <text class="small" x="${n(hx)}" y="${n(hy + 56)}" text-anchor="middle">${html(String(name ?? '').toUpperCase().slice(0, 34))}</text></g></g>
   </svg>`;
-  const palletMark = `<div class="pallet" aria-hidden="true" data-pallet data-flight="${flight}" data-finale="${finale}" data-workpiece="${workpiece}" data-parts="${parts}" data-work="${workOf(pallet)}" data-working="${working}" style="${percent(anchor(pallet))};--w:${(ROCKET_BOX.w / width * 100).toFixed(3)}%">${renderRocket()}</div>`;
+  const palletMark = `<div class="pallet" aria-hidden="true" data-pallet data-flight="${flight}" data-finale="${finale}" data-workpiece="${workpiece}" data-parts="${parts.join(' ')}" data-adds="${adds.join(' ')}" data-work="${workOf(pallet)}" data-working="${working}" style="${percent(anchor(pallet))};--w:${(ROCKET_BOX.w / width * 100).toFixed(3)}%">${renderRocket()}</div>`;
   return { markup: svg + palletMark, ratio: `${n(width)}/${n(height)}`, aspect: (width / height).toFixed(4) };
 }
 

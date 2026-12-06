@@ -4,6 +4,7 @@ import { renderKnobs } from './factory-knobs.mjs';
 import { lookOf, workOf } from './factory-look.mjs';
 import { atLeast, durationLabel, measureRun, measureUsage, plural, visitDuration } from './factory-metrics.mjs';
 import { renderPlaybook } from './factory-playbook.mjs';
+import { hullParts, rocketParts } from './factory-rocket.mjs';
 import { factoryReportStyle } from './factory-report-style.mjs';
 import { createStage } from './factory-stage.mjs';
 import { renderComparison, renderSettings } from './factory-tuning.mjs';
@@ -94,30 +95,47 @@ function wayFrom(stations, station) {
 const builds = ['sprowi.implement', 'sprowi.feature'];
 const judges = ['sprowi.verify', 'sprowi.review'];
 
-// Follows the workpiece through the visits. A build makes two of the rocket's four
-// parts, the checks and reviews that its line still has ahead share the others.
-// Each visit gets the parts it works with and the parts it leaves.
+// Which parts the rocket has after the passed stations, with these still ahead.
+// The builds of the route share the hull in line order, the first check or review
+// adds the fins, and whatever comes last completes the rocket.
+function partsOf(passed, ahead) {
+  const count = (stations, kinds) => stations.filter(({ uses }) => kinds.includes(uses)).length;
+  const made = count(passed, builds);
+  if (!made) return [];
+  if (!count(ahead, [...builds, ...judges])) return rocketParts;
+  const share = Math.max(1, Math.round(hullParts.length * made / (made + count(ahead, builds))));
+  return [...hullParts.slice(0, share), ...(count(passed, judges) ? ['fins'] : [])];
+}
+
+// Follows the workpiece through the visits. Work that is sent back loses what the
+// stations from there on will make again, wherever on the line that is. Each visit
+// gets the parts it starts with, those it makes and those it leaves.
 function followWorkpiece(stations) {
-  const ahead = station => wayFrom(stations, station).slice(1).filter(({ uses }) => judges.includes(uses)).length;
   let kind = 'plan';
-  let parts = 0;
-  let total = 1;
+  let passed = [];
+  let parts = [];
   return (station, status) => {
-    const made = builds.includes(station?.uses);
-    const passed = status === 'passed';
-    if (made || station?.uses === 'sprowi.discovery') {
-      kind = made ? 'assembly' : 'concept';
-      parts = 1;
+    let during = parts;
+    let adds = [];
+    if (station?.uses === 'sprowi.discovery') {
+      kind = 'concept';
+      [during, adds] = [[], rocketParts];
+    } else if (builds.includes(station?.uses) || kind === 'assembly' && judges.includes(station?.uses)) {
+      const way = wayFrom(stations, station);
+      kind = 'assembly';
+      passed = passed.filter(item => !way.includes(item));
+      during = partsOf(passed, way);
+      adds = partsOf([...passed, station], way.slice(1)).filter(part => !during.includes(part));
+      if (status === 'passed') passed.push(station);
     }
-    const during = parts;
-    if (passed && kind === 'concept') parts = 4;
-    if (passed && kind === 'assembly' && (made || judges.includes(station.uses))) {
-      const left = ahead(station);
-      if (made) total = left;
-      parts = left ? Math.max(parts, 4 - Math.max(1, Math.round(2 * left / Math.max(total, left)))) : 4;
+    parts = status === 'passed' ? [...during, ...adds] : during;
+    if (kind === 'assembly' && status === 'retry') {
+      const way = wayFrom(stations, stations.get(station.on?.retry?.to));
+      passed = passed.filter(item => !way.includes(item));
+      parts = partsOf(passed, way);
     }
     const halted = station?.role === 'stop' && kind !== 'plan';
-    return { during, parts, workpiece: halted ? 'halt' : kind === 'assembly' && parts === 4 ? 'ready' : kind };
+    return { during, adds, parts, workpiece: halted ? 'halt' : kind === 'assembly' && parts.length === rocketParts.length ? 'ready' : kind };
   };
 }
 
@@ -170,7 +188,7 @@ function renderHall(scene, run, summary) {
     },
   });
   const hall = renderHallScene(scene, {
-    html, selected: pallet, workpiece: current?.workpiece ?? 'plan', parts: current?.parts ?? 0,
+    html, selected: pallet, workpiece: current?.workpiece ?? 'plan', parts: current?.parts ?? [], adds: current?.adds ?? [],
     working: current?.status === 'running' || current?.status === 'waiting',
     flight: launch && look.finale !== 'none', finale: look.finale,
     live: run.status === 'running', name: run.name, sign: look.sign, workOf,
@@ -215,7 +233,7 @@ function renderTimeline(scene, run) {
   const entry = visit => {
     const name = visit.data?.label ?? visit.station;
     const timeLabel = [visit.round > 1 && `Round ${visit.round}`, elapsed(visit, run)].filter(Boolean).join(' · ');
-    return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}" data-during="${visit.during}" data-parts="${visit.parts}" data-handoff="${html(handoffLine(visit))}"${visit === scene.current ? ' aria-current="step"' : ''}>
+    return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}" data-during="${visit.during.join(' ')}" data-adds="${visit.adds.join(' ')}" data-parts="${visit.parts.join(' ')}" data-handoff="${html(handoffLine(visit))}"${visit === scene.current ? ' aria-current="step"' : ''}>
       <span class="visit-dot" data-state="${visit.status}" aria-hidden="true"></span><span class="visit-name">${html(name)}</span><span class="visit-meta">${labels[visit.status]}${timeLabel ? ` · ${timeLabel}` : ''}</span><span class="visit-output">${html(visit.output)}</span></a></li>`;
   };
   const rows = timelineRows(scene.visits);
@@ -546,7 +564,8 @@ const script = `(() => {
       pallet.dataset.work = currentSite.dataset.work;
       pallet.dataset.working = String(working);
       pallet.dataset.workpiece = piece?.workpiece ?? 'plan';
-      pallet.dataset.parts = (phase === 'work' ? piece?.during : piece?.parts) ?? '0';
+      pallet.dataset.parts = (phase === 'work' ? piece?.during : piece?.parts) ?? '';
+      pallet.dataset.adds = piece?.adds ?? '';
     }
     const previous = controls?.querySelector('[data-action="previous"]');
     const next = controls?.querySelector('[data-action="next"]');

@@ -17,8 +17,8 @@ const hall = (html) => ({
   visits: all(html, /<a href="#visit-\d+" data-visit=[^>]*>/g),
   sign: /<text class="big"[^>]*>([^<]*)</.exec(html)[1],
 });
-// The rocket after each visit, for example "assembly 2".
-const rocket = (html) => hall(html).visits.map(({ workpiece, parts }) => `${workpiece} ${parts}`);
+// The rocket after each visit. The hull is base, core and top.
+const rocket = (html) => hall(html).visits.map(({ workpiece, parts }) => `${workpiece} ${parts}`.trim().replace("base core top fins nose", "complete").replace("base core top", "hull"));
 
 // The shipped feature line under other station IDs, with a second review before the handoff.
 const names = { prepare: "intake", "plan-review": "advice", approve: "consent", implement: "forge", verify: "proof", review: "critic", rework: "again", handoff: "pad", stop: "end" };
@@ -46,14 +46,14 @@ test("GIVEN a playbook without any look WHEN its run needs a second round THEN t
   await succeed(f.start());
   const waiting = hall(f.read().html);
   assert.deepEqual(waiting.working, ["Approve the brief"], "Only the station the run waits at works.");
-  assert.deepEqual([waiting.rocket.work, waiting.rocket.working, waiting.rocket.parts, waiting.rocket.flight], ["stamp", "true", "0", "false"]);
+  assert.deepEqual([waiting.rocket.work, waiting.rocket.working, waiting.rocket.parts, waiting.rocket.flight], ["stamp", "true", "", "false"]);
 
   await succeed(f.command("approve", f.read().id));
   const { run, html } = f.read();
   assert.deepEqual(stations(run).slice(3), ["implement", "verify", "rework", "implement", "verify", "review", "handoff"]);
-  assert.deepEqual(rocket(html), ["plan 0", "plan 0", "plan 0", "assembly 2", "assembly 2", "assembly 2", "assembly 2", "assembly 3", "ready 4", "ready 4"]);
+  assert.deepEqual(rocket(html), ["plan", "plan", "plan", "assembly hull", "assembly hull", "assembly", "assembly hull", "assembly hull fins", "ready complete", "ready complete"]);
   const scene = hall(html);
-  assert.deepEqual(scene.visits.slice(3, 7).map(({ during }) => during), ["1", "2", "2", "1"], "A build starts with an open hull, also in the second round.");
+  assert.deepEqual(scene.visits.slice(3, 7).map(({ during }) => during), ["", "base core top", "base core top", ""], "The second round builds the hull again.");
   assert.equal(scene.run["run-id"], run.id);
   assert.deepEqual([scene.run.launch, scene.run.opening, scene.run.countdown], ["true", "rise", "5"]);
   assert.deepEqual([scene.rocket.flight, scene.rocket.finale, scene.rocket.working], ["true", "liftoff", "false"]);
@@ -67,7 +67,7 @@ test("GIVEN renamed stations, a second review and an own look WHEN the line runs
   const f = lineFixture(t, { script: { build: [{ files: greeting() }, { files: greeting() }, { files: greeting() }], review: [{}, { findings: [finding] }] }, playbook: (yaml) => renamed(yaml) });
   const plain = await approved(f);
   assert.deepEqual(stations(plain.run).slice(3), ["forge", "proof", "critic", "critic-two", "again", "forge", "proof", "critic", "critic-two", "pad"]);
-  assert.deepEqual(rocket(plain.html).slice(3), ["assembly 2", "assembly 3", "assembly 3", "assembly 3", "assembly 3", "assembly 2", "assembly 3", "assembly 3", "ready 4", "ready 4"]);
+  assert.deepEqual(rocket(plain.html).slice(3), ["assembly hull", "assembly hull fins", "assembly hull fins", "assembly hull fins", "assembly", "assembly hull", "assembly hull fins", "assembly hull fins", "ready complete", "ready complete"]);
   assert.equal(hall(plain.html).rocket.flight, "true");
 
   writeFileSync(join(f.project, "factory.yaml"), renamed(readFileSync(join(f.factory, "factory.yaml"), "utf8"),
@@ -111,8 +111,8 @@ workflows:
 
   const { html } = await approved(f);
   const scene = hall(html);
-  assert.deepEqual(rocket(html), ["plan 0", "plan 0", "ready 4", "ready 4"]);
-  assert.equal(scene.visits[2].during, "1");
+  assert.deepEqual(rocket(html), ["plan", "plan", "ready complete", "ready complete"]);
+  assert.deepEqual([scene.visits[2].during, scene.visits[2].adds], ["", "base core top fins nose"]);
   assert.deepEqual([scene.run.launch, scene.run.countdown, scene.rocket.flight], ["true", "0", "false"]);
   assert.match(html, /Verified patch ready/);
 });
@@ -120,13 +120,50 @@ workflows:
 test("GIVEN a run that stops after its last round WHEN the owner resumes it THEN the halted rocket goes on and no stopped run lifts off", async (t) => {
   const f = lineFixture(t, { script: { build: [{ files: greeting() }], review: [{ silent: true }] } });
   const stopped = await approved(f, refuse, /no usable verdict/);
-  assert.equal(rocket(stopped.html).at(-1), "halt 3");
+  assert.equal(rocket(stopped.html).at(-1), "halt hull fins");
   assert.deepEqual([hall(stopped.html).run.launch, hall(stopped.html).rocket.flight], ["false", "false"]);
 
   await succeed(f.command("resume", stopped.id));
-  assert.deepEqual(rocket(f.read().html).slice(-3), ["halt 3", "ready 4", "ready 4"]);
+  assert.deepEqual(rocket(f.read().html).slice(-3), ["halt hull fins", "ready complete", "ready complete"]);
   assert.equal(hall(f.read().html).rocket.flight, "true");
 });
+
+// The shipped line with more build stations. They stand at the end of the file, the
+// last one first, so only the routes tell their order.
+const moreBuilds = (ids, retry) => (yaml) => yaml
+  .replace("patched: { to: verify, artifact: Candidate patch }", `patched: { to: ${ids[0]}, artifact: First piece }`)
+  .replace("retry: { to: implement,", `retry: { to: ${retry},`).trimEnd() + "\n" + ids.map((id, index) => `      ${id}:
+        uses: sprowi.implement
+        label: Build ${id}
+        on:
+          patched: { to: ${ids[index + 1] ?? "verify"}, artifact: Next piece }
+          failed: { to: stop, artifact: Build failure }
+`).reverse().join("");
+const visited = (html) => hall(html).visits.map(({ adds }, index) => [rocket(html)[index], adds]);
+
+for (const { builds, retry, first, again } of [
+  {
+    builds: ["shop"], retry: "implement",
+    first: [["assembly base core", "base core"], ["assembly hull", "top"]],
+    again: [["assembly", ""], ["assembly base core", "base core"], ["assembly hull", "top"]],
+  },
+  {
+    builds: ["shop", "garden"], retry: "shop",
+    first: [["assembly base", "base"], ["assembly base core", "core"], ["assembly hull", "top"]],
+    again: [["assembly base", ""], ["assembly base core", "core"], ["assembly hull", "top"]],
+  },
+]) {
+  test(`GIVEN ${builds.length + 1} build stations WHEN a check sends the work back to ${retry} THEN they share the hull and only what is built again comes off`, async (t) => {
+    const script = { build: [...first.map(() => ({ files: greeting([]) })), { files: greeting() }] };
+    const { run, html } = await approved(lineFixture(t, { playbook: moreBuilds(builds, retry), script }));
+    const round = ["implement", ...builds];
+    assert.deepEqual(stations(run).slice(3), [...round, "verify", "rework", ...round.slice(round.indexOf(retry)), "verify", "review", "handoff"]);
+    assert.deepEqual(visited(html).slice(3), [
+      ...first, ["assembly hull", "fins"], ...again,
+      ["assembly hull fins", "fins"], ["ready complete", "nose"], ["ready complete", ""],
+    ]);
+  });
+}
 
 for (const workflow of ["discovery", "idea-hunt"]) {
   test(`GIVEN a Discovery line called ${workflow} WHEN its run waits for a choice THEN its rocket is a concept that stays`, async (t) => {
@@ -137,7 +174,7 @@ for (const workflow of ["discovery", "idea-hunt"]) {
     f.git("-C", f.factory, "commit", "-qam", "name the line", "--allow-empty");
     const { stdout } = await succeed(f.sprowi(["factory", "run", workflow, "--research-file", f.research]));
     const html = readFileSync(/^FACTORY_REPORT (.+)$/m.exec(stdout)[1], "utf8");
-    assert.deepEqual(rocket(html), ["plan 0", "concept 4", "concept 4"]);
+    assert.deepEqual(rocket(html), ["plan", "concept complete", "concept complete"]);
     assert.deepEqual(Object.values(hall(html).work), ["scan", "think", "stamp", "none"]);
     assert.deepEqual(hall(html).working, ["Choose an idea"]);
     assert.equal(hall(html).run.launch, "false");
