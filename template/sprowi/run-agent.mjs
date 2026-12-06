@@ -113,6 +113,16 @@ them to finish.
 ${config.skills.map(({ name, description }) => `- ${name}: ${description}\n  ${join(skillsDirectory, name, "SKILL.md")}`).join("\n")}`
   : "";
 
+// Several build stations can share one change.
+const { station: ownBuild, earlier = [], later = [] } = config.builds ?? {};
+const sharedBuild = earlier.length || later.length
+  ? `\n\nSeveral stations build this change one after another. Yours is "${ownBuild}". Do
+only the part its name and instructions describe.${earlier.length ? `
+Already done, in the working tree: ${earlier.join(", ")}. Build on that work and keep it.` : ""}${later.length ? `
+Still to come: ${later.join(", ")}. Leave that part to them. The verifier runs after
+the last one, so a check or scenario that needs their part may still fail now.` : ""}`
+  : "";
+
 function implementPrompt() {
   const feedback =
     options.feedback && existsSync(options.feedback)
@@ -123,7 +133,7 @@ function implementPrompt() {
 Read the repository's own AGENTS.md first if it has one: it wins
 over habits from other repositories.
 
-${boundaries} Leave all changes in the working tree; do not commit them.${scenarioRule}${stationInstructions}${stationSkills}
+${boundaries} Leave all changes in the working tree; do not commit them.${scenarioRule}${sharedBuild}${stationInstructions}${stationSkills}
 
 ${documents}${feedback}`;
 }

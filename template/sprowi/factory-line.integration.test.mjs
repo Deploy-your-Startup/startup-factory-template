@@ -210,6 +210,59 @@ test("GIVEN two verify stations with their own look WHEN the line runs THEN toge
   assert.match(html, />LINT<\/text>/);
 });
 
+const twoBuilds = (text) => text
+  .replace("label: Build the change\n", "label: Build the greeting\n")
+  .replace("patched: { to: verify, artifact: Candidate patch }", "patched: { to: cover, artifact: Greeting }")
+  .replace("      verify:\n", `      cover:
+        uses: sprowi.implement
+        label: Cover the scenarios
+        instructions: Only write tests.
+        on:
+          patched: { to: verify, artifact: Greeting with tests }
+          failed: { to: stop, artifact: Build failure }
+      verify:
+`);
+
+test("GIVEN two build stations WHEN a check sends the work back THEN each builds its part on the other's patch and a round counts once", async (t) => {
+  const { "greeting.txt": text, "cases.json": cases } = greeting();
+  const f = lineFixture(t, { playbook: twoBuilds, script: { build: [
+    { files: { "greeting.txt": text } }, { files: { "cases.json": JSON.stringify(ids.slice(0, 1)) } },
+    {}, { files: { "cases.json": cases } },
+  ] } });
+
+  const { run, directory } = await approved(f);
+  assert.equal(run.status, "passed");
+  assert.deepEqual(run.visits.slice(3).map(({ station, round }) => [station, round]), [
+    ["implement", 1], ["cover", 1], ["verify", 1], ["rework", 1], ["implement", 2], ["cover", 2], ["verify", 2], ["review", 2], ["handoff", undefined],
+  ]);
+  assert.equal(readJson(join(directory, "result.json")).rounds, 2);
+  const patch = readFileSync(join(directory, "result.patch"), "utf8");
+  assert.match(patch, /\+Hello/);
+  assert.match(patch, /empty-name/);
+
+  const [first, second, , again] = f.calls().filter(({ mode }) => mode === "build");
+  assert.match(first.prompt, /Yours is "Build the greeting"[\s\S]*Still to come: Cover the scenarios/);
+  assert.doesNotMatch(first.prompt, /Already done|Only write tests/);
+  assert.match(second.prompt, /Already done, in the working tree: Build the greeting[\s\S]*Only write tests/);
+  assert.match(second.diff, /\+Hello/, "The second station starts from the first one's patch.");
+  assert.match(again.prompt, /BEGIN FEEDBACK[\s\S]*empty-name/);
+  assert.deepEqual(run.visits[4].inputs.filter(({ kind }) => kind === "candidate").map(({ from }) => from), [4]);
+});
+
+test("GIVEN two build stations WHEN the second one stops and the owner resumes THEN only the second builds again, in the same round", async (t) => {
+  const { "greeting.txt": text, "cases.json": cases } = greeting();
+  const f = lineFixture(t, { playbook: twoBuilds, script: { build: [
+    { files: { "greeting.txt": text } }, { cost: 100 }, { files: { "cases.json": cases } },
+  ] } });
+  const stopped = await approved(f, refuse);
+  assert.deepEqual(stations(stopped.run).slice(3), ["implement", "cover", "stop"]);
+
+  await succeed(f.command("resume", stopped.id));
+  const { run } = f.read();
+  assert.deepEqual(run.visits.slice(6).map(({ station, round }) => [station, round]), [["cover", 1], ["verify", 1], ["review", 1], ["handoff", undefined]]);
+  assert.match(f.calls().filter(({ mode }) => mode === "build").at(-1).diff, /\+Hello/);
+});
+
 test("GIVEN a saved candidate that changed on disk WHEN the owner resumes THEN the line refuses it", async (t) => {
   const f = lineFixture(t, { script: { build: [{ files: greeting() }], review: [{ silent: true }] } });
   const stopped = await approved(f, refuse, /no usable verdict/);

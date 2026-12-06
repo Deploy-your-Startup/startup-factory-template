@@ -113,6 +113,21 @@ function verifiesLater(definition, visit) {
   return definition.stations[definition.stations[visit.station].on.passed.to].uses === "sprowi.verify";
 }
 
+// The build stations that share a round with this one. The earlier ones have
+// left their work in the candidate, the later ones follow in the playbook.
+function buildsAround({ definition: { stations }, visits }, visit) {
+  const builds = (id) => stations[id].uses === "sprowi.implement";
+  const earlier = [];
+  for (const { station, status } of visits.slice(0, visit.id - 1).reverse()) {
+    if (builds(station) ? status !== "passed" : stations[station].uses === "factory.stop") continue;
+    if (!builds(station)) break;
+    earlier.unshift(stations[station].label);
+  }
+  const later = [];
+  for (let next = stations[visit.station].on.patched.to; builds(next); next = stations[next].on.patched.to) later.push(stations[next].label);
+  return { earlier, later };
+}
+
 export const lineActions = {
   "sprowi.plan-review"(context, visit) {
     const { session, engine } = startModel(context, visit);
@@ -127,13 +142,14 @@ export const lineActions = {
   },
 
   "sprowi.implement"(context, visit) {
-    visit.round = (context.run.work?.round ?? 0) + 1;
+    const builds = buildsAround(context.run, visit);
+    visit.round = (context.run.work?.round ?? 0) + (builds.earlier.length ? 0 : 1);
     const { session, engine } = startModel(context, visit);
     const before = readCandidate(context);
     session.placeCandidate(before);
     const start = session.snapshot();
     const result = session.implement(engine, beginCall(context, visit), {
-      feedback: context.run.work.feedback, context: { scenarios: context.run.feature.scenarios },
+      feedback: context.run.work.feedback, context: { scenarios: context.run.feature.scenarios, builds: { station: context.run.definition.stations[visit.station].label, ...builds } },
     });
     recordCall(context, visit, result);
     const end = session.snapshot();

@@ -175,6 +175,10 @@ You can reorder, repeat or drop stations, but not the guarantees: without an
 approval there is no build, and without checks and a review there is no handoff.
 Split the checks over several `sprowi.verify` stations with
 `checks: [checks.lint]`; together they must run every check the startup offers.
+Split the build the same way: lead `patched` to another `sprowi.implement`, for
+example from "Build the backend" to "Build the frontend". Each works on the patch
+of the one before and is told by `label` and `instructions` which part is its own.
+Together they count as one round.
 Give a station its own symbol and floor name with `look: { icon: shield, short: Lint }`.
 The older `sprowi.feature` station still builds, checks and reviews in one step,
 without scenario proof or resume.
