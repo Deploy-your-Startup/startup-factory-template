@@ -515,7 +515,7 @@ const script = `(() => {
     code.scrollTo({ top: Math.max(0, target.offsetTop - (whole ? 8 : code.clientHeight / 4)), behavior: motion.matches || first ? 'instant' : 'smooth' });
   }
 
-  function frame(site) {
+  function frame(site, near) {
     if (!camera) return;
     if (!site) {
       camera.style.removeProperty('--camera-x');
@@ -523,7 +523,7 @@ const script = `(() => {
       camera.style.removeProperty('--camera-scale');
       return;
     }
-    const scale = camera.clientWidth < 560 ? 1.75 : 1.6;
+    const scale = (camera.clientWidth < 560 ? 1.75 : 1.6) + (near ? .5 : 0);
     const x = parseFloat(site.style.getPropertyValue('--x'));
     const y = parseFloat(site.style.getPropertyValue('--y'));
     camera.style.setProperty('--camera-x', (50 - x * scale) + '%');
@@ -550,7 +550,7 @@ const script = `(() => {
     const currentSite = sites.find(site => site.dataset.site === siteIndex);
     const busyState = currentSite?.dataset.role === 'approval' ? 'waiting' : 'running';
     const working = phase === 'work' || phase === 'done' && index === last && /^(running|waiting)$/.test(visit?.dataset.status);
-    const flight = phase === 'done' && index === last && root.dataset.launch === 'true' && pallet?.dataset.finale !== 'none';
+    const flight = (phase === 'done' || phase === 'launch') && index === last && root.dataset.launch === 'true' && pallet?.dataset.finale !== 'none';
     for (const site of sites) {
       const latest = prefix.findLast(visit => visit.dataset.siteIndex === site.dataset.site);
       const arrived = reached.findLast(visit => visit.dataset.siteIndex === site.dataset.site);
@@ -585,7 +585,7 @@ const script = `(() => {
     const overview = controls?.querySelector('[data-action="overview"]');
     if (overview) overview.disabled = !window.location.hash;
     frame(planned !== undefined ? sites.find(site => site.dataset.site === planned)
-      : phase === 'countdown' || selected >= 0 && phase !== 'open' && !flight ? currentSite : null);
+      : phase === 'countdown' || phase === 'launch' || selected >= 0 && phase !== 'open' && !flight ? currentSite : null, phase === 'countdown' || phase === 'launch');
     if (camera) camera.dataset.motion = moment || finalCaption[1] === 'running' ? 'moving' : 'idle';
     if (caption) {
       const plannedSite = sites.find(site => site.dataset.site === planned);

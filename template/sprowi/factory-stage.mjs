@@ -4,7 +4,8 @@
 // it must not use anything from outside.
 //
 // show(index, phase) draws one moment of a visit. Phases are open (the hall
-// is being built), travel (on the way to it), work, countdown and done. Nothing here knows a station by its ID: the
+// is being built), travel (on the way to it), work, countdown, launch (the rocket
+// leaves, the camera stays) and done. Nothing here knows a station by its ID: the
 // way comes from the drawn edges, the work from the station's data attributes.
 
 export function createStage({ root, sites, edges, visits, blocks, pallet, show, finish, still }) {
@@ -77,8 +78,10 @@ export function createStage({ root, sites, edges, visits, blocks, pallet, show, 
       }
       for (const name of ['ignition', 'countdown']) delete pallet.dataset[name];
       count.textContent = 'GO';
+      show(index, 'launch');
+      await wait(1700);
       show(index, 'done');
-      await wait(pallet.dataset.finale === 'fireworks' ? 5300 : 3500);
+      await wait(pallet.dataset.finale === 'fireworks' ? 5200 : 3900);
       return;
     }
     const lasts = index === last && (status === 'running' || status === 'waiting');
