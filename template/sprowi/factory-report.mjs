@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { renderFactoryFloor, renderHallScene } from './factory-hall.mjs';
 import { renderKnobs } from './factory-knobs.mjs';
+import { lookOf, workOf } from './factory-look.mjs';
 import { atLeast, durationLabel, measureRun, measureUsage, plural, visitDuration } from './factory-metrics.mjs';
 import { renderInterface } from './factory-interface.mjs';
 import { renderPlaybook } from './factory-playbook.mjs';
+import { hullParts, rocketParts } from './factory-rocket.mjs';
 import { factoryReportStyle } from './factory-report-style.mjs';
+import { createStage } from './factory-stage.mjs';
 import { renderComparison, renderSettings } from './factory-tuning.mjs';
 import { describeSettings } from './factory-settings.mjs';
 
@@ -18,7 +21,7 @@ const outcomeMessage = {
   ready: 'Ready for a run', setup: 'Connect the startup interface', running: 'Factory running', waiting: 'Waiting for your decision',
   passed: 'Run complete', failed: 'Run stopped', interrupted: 'Run interrupted',
 };
-const workflowLabels = { discovery: 'Discovery', feature: 'Feature' };
+const workflowLabel = id => String(id ?? '').replace(/^./, first => first.toUpperCase()).replaceAll('-', ' ');
 const floorLabels = {
   'discovery.research': 'Research', 'sprowi.discovery': 'Ideas', 'factory.await-selection': 'Choose',
   'feature.prepare': 'Brief', 'factory.approval': 'Approve', 'sprowi.feature': 'Build',
@@ -74,13 +77,76 @@ function stationCrew(station, role) {
   return 'machine';
 }
 
+// The station a visit that went well leads to, as long as it is not in seen.
+function onward(stations, station, seen) {
+  const routes = Object.entries(station.on ?? {}).filter(([, route]) => {
+    const target = stations.get(route.to);
+    return target && target.role !== 'stop' && !seen.has(target.id);
+  });
+  const primary = routes.find(([outcome]) => /^(passed|patched|approved|selected|completed|prepared|ready|succeeded)$/.test(outcome));
+  return stations.get((primary ?? routes[0])?.[1]?.to);
+}
+
+function wayFrom(stations, station) {
+  const way = new Set();
+  for (let head = station; head; head = onward(stations, head, way)) way.add(head.id);
+  return [...way].map(id => stations.get(id));
+}
+
+const builds = ['sprowi.implement', 'sprowi.feature'];
+const judges = ['sprowi.verify', 'sprowi.review'];
+
+// Which parts the rocket has after the passed stations, with these still ahead.
+// The builds of the route share the hull in line order, the first check or review
+// adds the fins, and whatever comes last completes the rocket.
+function partsOf(passed, ahead) {
+  const count = (stations, kinds) => stations.filter(({ uses }) => kinds.includes(uses)).length;
+  const made = count(passed, builds);
+  if (!made) return [];
+  if (!count(ahead, [...builds, ...judges])) return rocketParts;
+  const share = Math.max(1, Math.round(hullParts.length * made / (made + count(ahead, builds))));
+  return [...hullParts.slice(0, share), ...(count(passed, judges) ? ['fins'] : [])];
+}
+
+// Follows the workpiece through the visits. Work that is sent back loses what the
+// stations from there on will make again, wherever on the line that is. Each visit
+// gets the parts it starts with, those it makes and those it leaves.
+function followWorkpiece(stations) {
+  let kind = 'plan';
+  let passed = [];
+  let parts = [];
+  return (station, status) => {
+    let during = parts;
+    let adds = [];
+    if (station?.uses === 'sprowi.discovery') {
+      kind = 'concept';
+      [during, adds] = [[], rocketParts];
+    } else if (builds.includes(station?.uses) || kind === 'assembly' && judges.includes(station?.uses)) {
+      const way = wayFrom(stations, station);
+      kind = 'assembly';
+      passed = passed.filter(item => !way.includes(item));
+      during = partsOf(passed, way);
+      adds = partsOf([...passed, station], way.slice(1)).filter(part => !during.includes(part));
+      if (status === 'passed') passed.push(station);
+    }
+    parts = status === 'passed' ? [...during, ...adds] : during;
+    if (kind === 'assembly' && status === 'retry') {
+      const way = wayFrom(stations, stations.get(station.on?.retry?.to));
+      passed = passed.filter(item => !way.includes(item));
+      parts = partsOf(passed, way);
+    }
+    const halted = station?.role === 'stop' && kind !== 'plan';
+    return { during, adds, parts, workpiece: halted ? 'halt' : kind === 'assembly' && parts.length === rocketParts.length ? 'ready' : kind };
+  };
+}
+
 function resolveScene(run) {
   const definition = run.definition ?? {};
   const stations = new Map(Object.entries(definition.stations ?? {}).map(([id, definition], index) => {
     const role = stationRole(definition.uses);
     return [id, { ...definition, id, index, role, crew: stationCrew(definition, role) }];
   }));
-  let workpiece = 'plan';
+  const workpiece = followWorkpiece(stations);
   const visits = (run.visits ?? []).map((visit, index, history) => {
     const data = stations.get(visit.station);
     const review = visit.checks?.findLast(check => check.station === 'review');
@@ -88,26 +154,10 @@ function resolveScene(run) {
       ['findings', 'unavailable'].includes(review?.status);
     // Runs recorded before handoffs had digests list their files as artifacts.
     const artifacts = visit.artifacts ?? (!visit.inputs && data?.uses === 'factory.await-selection' ? history[index - 1]?.artifacts : undefined);
-    if (data?.role === 'work') {
-      workpiece = data.uses === 'sprowi.implement' || visit.status !== 'passed' ? 'assembly' :
-        run.workflow === 'discovery' ? 'concept' : 'ready';
-    }
-    if (data?.role === 'stop' && workpiece !== 'plan') workpiece = 'halt';
     return { ...visit, artifacts, status: valueStatus(showReview ? review.status : visit.status),
-      index, anchor: `visit-${index + 1}`, data, workpiece };
+      index, anchor: `visit-${index + 1}`, data, ...workpiece(data, visit.status) };
   });
-  const main = new Set();
-  let head = stations.get(definition.entry);
-  while (head && !main.has(head.id)) {
-    main.add(head.id);
-    const routes = Object.entries(head.on ?? {}).filter(([, route]) => {
-      const target = stations.get(route.to);
-      return target && target.role !== 'stop' && !main.has(target.id);
-    });
-    const primary = routes.find(([outcome]) => /^(passed|patched|approved|selected|completed|prepared|ready|succeeded)$/.test(outcome));
-    head = stations.get((primary ?? routes[0])?.[1]?.to);
-  }
-  const spine = [...main].map(id => stations.get(id));
+  const spine = wayFrom(stations, stations.get(definition.entry));
   const columns = Math.max(4, spine.length, stations.size - spine.length);
   for (const station of stations.values()) station.last = visits.findLast(visit => visit.station === station.id);
   const edges = new Map();
@@ -122,12 +172,12 @@ function resolveScene(run) {
   const travelled = new Set(visits.slice(1).map((visit, index) => `${visits[index].data?.index}:${visit.data?.index}`));
   const current = visits.at(-1);
   const entry = stations.get(definition.entry) ?? stations.values().next().value;
-  const launch = run.workflow === 'feature' && run.status === 'passed' && current?.status === 'passed' && current.data?.role === 'handoff';
-  return { stations, visits, edges, travelled, current, entry, launch, columns, spine };
+  const launch = run.status === 'passed' && current?.status === 'passed' && current.data?.role === 'handoff';
+  return { stations, visits, edges, travelled, current, entry, launch, columns, spine, look: lookOf(definition) };
 }
 
 function renderHall(scene, run, summary) {
-  const { current, entry, launch } = scene;
+  const { current, entry, launch, look } = scene;
   if (!entry) return '<div class="empty">This workflow has no configured stations.</div>';
   const pallet = current?.data ?? entry;
   const hrefOf = station => `#${station.last?.anchor ?? `station-${station.index}`}`;
@@ -139,8 +189,10 @@ function renderHall(scene, run, summary) {
     },
   });
   const hall = renderHallScene(scene, {
-    html, selected: pallet, workpiece: current?.workpiece ?? 'plan', flight: launch,
-    live: run.status === 'running', name: run.name,
+    html, selected: pallet, workpiece: current?.workpiece ?? 'plan', parts: current?.parts ?? [], adds: current?.adds ?? [],
+    working: current?.status === 'running' || current?.status === 'waiting',
+    flight: launch && look.finale !== 'none', finale: look.finale,
+    live: run.status === 'running', name: run.name, sign: look.sign, workOf,
     labelOf: station => station.label ?? station.id,
     shortOf: station => station.look?.short ?? floorLabels[station.uses] ?? station.label ?? station.id,
     stateOf: station => station.last?.status ?? 'pending',
@@ -182,7 +234,7 @@ function renderTimeline(scene, run) {
   const entry = visit => {
     const name = visit.data?.label ?? visit.station;
     const timeLabel = [visit.round > 1 && `Round ${visit.round}`, elapsed(visit, run)].filter(Boolean).join(' · ');
-    return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}" data-handoff="${html(handoffLine(visit))}"${visit === scene.current ? ' aria-current="step"' : ''}>
+    return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}" data-during="${visit.during.join(' ')}" data-adds="${visit.adds.join(' ')}" data-parts="${visit.parts.join(' ')}" data-handoff="${html(handoffLine(visit))}"${visit === scene.current ? ' aria-current="step"' : ''}>
       <span class="visit-dot" data-state="${visit.status}" aria-hidden="true"></span><span class="visit-name">${html(name)}</span><span class="visit-meta">${labels[visit.status]}${timeLabel ? ` · ${timeLabel}` : ''}</span><span class="visit-output">${html(visit.output)}</span></a></li>`;
   };
   const rows = timelineRows(scene.visits);
@@ -364,7 +416,7 @@ function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '
   if (status === 'waiting' && scene.current?.data?.uses === 'factory.await-selection') summary = 'Choose an idea to continue';
   // A run without recorded settings shows what its playbook says.
   const settings = run.settings?.values ?? describeSettings({ workflow: run.workflow, definition: run.definition });
-  return `<section class="run" data-run data-entry="${scene.entry?.index ?? ''}" data-launch="${scene.launch}" aria-label="${html(run.name || 'Factory run')}">
+  return `<section class="run" data-run data-run-id="${html(run.id)}" data-entry="${scene.entry?.index ?? ''}" data-launch="${scene.launch}" data-opening="${scene.look.opening}" data-countdown="${scene.look.countdown}" aria-label="${html(run.name || 'Factory run')}">
     <nav class="hall-nav" aria-label="Factory navigation">${indexLink}<div>${reportLink}${index || status === 'running' || status === 'waiting' ? '<button type="button" data-action="refresh" hidden>Refresh</button>' : ''}</div></nav>
     <section class="hall" aria-labelledby="hall-heading"><h2 id="hall-heading" class="screen-reader">Factory hall</h2>${renderHall(scene, run, summary)}${renderTimeline(scene, run)}</section>
     ${renderInspector(scene, run, settings, prefix, readPatch)}${renderMeasurements(scene, run)}${renderInterface(run.feature?.interface ?? run.offers, run.feature?.project ?? run.target, { html })}${renderSettings(run, settings, { html, runsPrefix })}${renderComparison(comparison, { html, runsPrefix, current: run.settings?.fingerprint })}</section>`;
@@ -375,7 +427,7 @@ function renderHistory(runs, prefix = '') {
     const directory = runDirectory(run);
     if (!directory) return '';
     const status = valueStatus(run.status);
-    return `<li><a href="${prefix}${directory}report.html"><span class="history-name">${html(run.title || run.name || run.id)}</span><span>${html(workflowLabels[run.workflow] ?? run.workflow)}</span>${time(run.startedAt)}<span class="status-pill" data-state="${status}">${labels[status]}</span></a></li>`;
+    return `<li><a href="${prefix}${directory}report.html"><span class="history-name">${html(run.title || run.name || run.id)}</span><span>${html(workflowLabel(run.workflow))}</span>${time(run.startedAt)}<span class="status-pill" data-state="${status}">${labels[status]}</span></a></li>`;
   }).join('');
   return rows ? `<section class="history" aria-labelledby="history-heading"><h2 id="history-heading">Recent runs</h2><ul>${rows}</ul></section>` : '';
 }
@@ -397,7 +449,7 @@ function renderWorkshops(factory, workshops, runs, playbook) {
     return [{ ...workshop, href: html(url), status, statusLabel: labels[status], stations: workshopStations(workshop), hubWorkflow: html(hubWorkflow ?? '') }];
   });
   const rows = shown.map(workshop => `<li><a class="workshop" href="${workshop.href}" data-state="${workshop.status}">
-      <span class="workshop-type">${html(workflowLabels[workshop.workflow] ?? workshop.workflow)}</span><span class="workshop-name">${html(workshop.label)}</span>
+      <span class="workshop-type">${html(workflowLabel(workshop.workflow))}</span><span class="workshop-name">${html(workshop.label)}</span>
       <span class="workshop-note">${html(workshop.description ?? '')}</span><span class="status-pill" data-state="${workshop.status}">${labels[workshop.status]}</span></a></li>`).join('');
   return `<section class="portfolio" data-run aria-labelledby="portfolio-heading"><div class="section-heading"><h1 id="portfolio-heading">${html(factory.name)}</h1><button type="button" data-action="refresh" hidden>Refresh</button></div>
     <div class="hall-stage campus-stage" data-yaml="shown"><button type="button" class="yaml-toggle" data-action="yaml" aria-pressed="true" hidden>Hide YAML</button><div class="campus">${renderFactoryFloor(shown, { html, title: factory.name })}</div>${renderPlaybook(playbook, { html })}</div>
@@ -422,8 +474,19 @@ const script = `(() => {
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const code = root.querySelector('[data-playbook]');
   const blocks = [...root.querySelectorAll('[data-yaml-station]')];
-  let timer;
+  let moment = null; // what the stage shows now; otherwise the end of the selected visit
+  let playing = false;
   let shownBlock;
+  ${createStage}
+  const stage = createStage({
+    root, sites, edges, visits, blocks, pallet, still: () => motion.matches,
+    show(index, phase) {
+      if (playing && visits[index].hash !== window.location.hash) window.history.replaceState(null, '', visits[index].hash);
+      moment = { index, phase };
+      update();
+    },
+    finish() { halt(); update(); },
+  });
 
   // The hall and its factory.yaml point at each other: hovering either marks both.
   function hover(id, on) {
@@ -441,12 +504,15 @@ const script = `(() => {
     plot.addEventListener('pointerleave', () => { for (const block of marked) block.dataset.hover = 'false'; });
   }
 
-  function reveal(id) {
+  // The panel opens at once where it belongs: a hall without visits at its own workflow, a run at its station.
+  function reveal(id, whole) {
     const block = blocks.find(item => item.dataset.yamlStation === id);
     for (const item of blocks) item.dataset.selected = String(item === block);
-    if (!code || !block || block === shownBlock) return;
-    shownBlock = block;
-    code.scrollTo({ top: Math.max(0, block.offsetTop - code.clientHeight / 4), behavior: motion.matches ? 'instant' : 'smooth' });
+    const target = whole ? block?.closest('[data-yaml-workflow]') : block;
+    if (!code || !target || target === shownBlock) return;
+    const first = !shownBlock;
+    shownBlock = target;
+    code.scrollTo({ top: Math.max(0, target.offsetTop - (whole ? 8 : code.clientHeight / 4)), behavior: motion.matches || first ? 'instant' : 'smooth' });
   }
 
   function frame(site) {
@@ -471,21 +537,31 @@ const script = `(() => {
 
   function update() {
     const selected = current();
-    const index = selected < 0 ? visits.length - 1 : selected;
+    const last = visits.length - 1;
+    const index = moment?.index ?? (selected < 0 ? last : selected);
+    const phase = moment?.phase ?? 'done';
+    const visit = visits[index];
     const prefix = visits.slice(0, index + 1);
+    const before = phase === 'travel' || phase === 'open' && index === 0;
+    const reached = before ? prefix.slice(0, -1) : prefix;
     const taken = new Set(prefix.slice(1).map((visit, age) => prefix[age].dataset.siteIndex + ':' + visit.dataset.siteIndex));
     const siteIndex = prefix.at(-1)?.dataset.siteIndex || root.dataset.entry;
     const planned = /^#station-([0-9]+)$/.exec(window.location.hash)?.[1];
     const currentSite = sites.find(site => site.dataset.site === siteIndex);
+    const busyState = currentSite?.dataset.role === 'approval' ? 'waiting' : 'running';
+    const working = phase === 'work' || phase === 'done' && index === last && /^(running|waiting)$/.test(visit?.dataset.status);
+    const flight = phase === 'done' && index === last && root.dataset.launch === 'true' && pallet?.dataset.finale !== 'none';
     for (const site of sites) {
       const latest = prefix.findLast(visit => visit.dataset.siteIndex === site.dataset.site);
-      site.dataset.state = latest?.dataset.status ?? 'pending';
+      const arrived = reached.findLast(visit => visit.dataset.siteIndex === site.dataset.site);
+      site.dataset.state = phase === 'work' && site === currentSite ? busyState : arrived?.dataset.status ?? 'pending';
+      site.dataset.working = String(working && site === currentSite);
       site.dataset.selected = String(site.dataset.site === (planned ?? siteIndex));
       const state = latest?.querySelector('.visit-meta').textContent.split(' · ')[0] ?? 'Pending';
       site.setAttribute('aria-label', site.dataset.label + ', ' + state);
     }
     for (const edge of edges) edge.dataset.taken = String(taken.has(edge.dataset.edge));
-    reveal(planned ?? siteIndex);
+    reveal(planned ?? siteIndex, !planned && !visits.length);
     for (const [position, visit] of visits.entries()) {
       if (position === index && !planned) visit.setAttribute('aria-current', 'step');
       else visit.removeAttribute('aria-current');
@@ -493,10 +569,14 @@ const script = `(() => {
     const activePanel = panels.find(panel => '#' + panel.id === window.location.hash) ?? panels.find(panel => panel.hasAttribute('data-default'));
     for (const panel of panels) panel.dataset.shown = String(panel === activePanel);
     if (pallet && currentSite) {
-      pallet.style.setProperty('--x', currentSite.style.getPropertyValue('--x'));
-      pallet.style.setProperty('--y', currentSite.style.getPropertyValue('--y'));
-      pallet.dataset.flight = String(index === visits.length - 1 && root.dataset.launch === 'true');
-      pallet.dataset.workpiece = visits[index]?.dataset.workpiece ?? 'plan';
+      for (const name of ['--x', '--y', '--climb']) pallet.style.setProperty(name, currentSite.style.getPropertyValue(name));
+      const piece = (before ? visits[index - 1] : visit)?.dataset;
+      pallet.dataset.flight = String(flight);
+      pallet.dataset.work = currentSite.dataset.work;
+      pallet.dataset.working = String(working);
+      pallet.dataset.workpiece = piece?.workpiece ?? 'plan';
+      pallet.dataset.parts = (phase === 'work' ? piece?.during : piece?.parts) ?? '';
+      pallet.dataset.adds = piece?.adds ?? '';
     }
     const previous = controls?.querySelector('[data-action="previous"]');
     const next = controls?.querySelector('[data-action="next"]');
@@ -504,16 +584,17 @@ const script = `(() => {
     if (next) next.disabled = index >= visits.length - 1;
     const overview = controls?.querySelector('[data-action="overview"]');
     if (overview) overview.disabled = !window.location.hash;
-    frame(planned !== undefined ? sites.find(site => site.dataset.site === planned) : selected >= 0 ? currentSite : null);
-    if (camera) camera.dataset.motion = timer || finalCaption[1] === 'running' ? 'moving' : 'idle';
+    frame(planned !== undefined ? sites.find(site => site.dataset.site === planned)
+      : phase === 'countdown' || selected >= 0 && phase !== 'open' && !flight ? currentSite : null);
+    if (camera) camera.dataset.motion = moment || finalCaption[1] === 'running' ? 'moving' : 'idle';
     if (caption) {
-      const visit = visits[selected];
       const plannedSite = sites.find(site => site.dataset.site === planned);
       let [headline, state, meta, artifact] = finalCaption;
       if (plannedSite) [headline, state, meta, artifact] = [plannedSite.dataset.label, 'ready', 'Planned station', ''];
-      else if (visit && selected < visits.length - 1) {
+      else if (selected >= 0 && selected < last) {
         [headline, state, meta, artifact] = [visit.querySelector('.visit-name').textContent, visit.dataset.status,
           visit.querySelector('.visit-meta').textContent, visit.dataset.handoff];
+        if (phase !== 'done') [state, meta] = [busyState, meta.replace(/^[^·]+?(?= ·|$)/, busyState === 'waiting' ? 'Waiting for you' : 'Running')];
       }
       caption.textContent = headline;
       caption.dataset.state = state;
@@ -533,9 +614,10 @@ const script = `(() => {
     update();
   }
 
-  function stop() {
-    if (timer) window.clearInterval(timer);
-    timer = undefined;
+  function halt() {
+    stage.cancel();
+    moment = null;
+    playing = false;
     const play = controls?.querySelector('[data-action="play"]');
     if (!play) return;
     play.textContent = 'Play run';
@@ -547,7 +629,7 @@ const script = `(() => {
     const play = controls.querySelector('[data-action="play"]');
     function syncMotion() {
       if (play) play.hidden = motion.matches;
-      if (motion.matches) stop();
+      if (motion.matches && (playing || moment)) { halt(); update(); }
     }
     motion.addEventListener('change', syncMotion);
     syncMotion();
@@ -555,7 +637,7 @@ const script = `(() => {
       const action = event.target.dataset.action;
       const index = current();
       if (action === 'overview') {
-        stop();
+        halt();
         window.history.pushState(null, '', window.location.pathname + window.location.search);
         update();
       } else if (action === 'details') {
@@ -563,37 +645,34 @@ const script = `(() => {
         panel?.focus({ preventScroll: true });
         panel?.scrollIntoView({ block: 'start', behavior: motion.matches ? 'instant' : 'smooth' });
       } else if (action === 'play') {
-        if (timer) { stop(); update(); return; }
-        select(index < 0 || index === visits.length - 1 ? 0 : index);
+        if (playing) { halt(); update(); return; }
+        halt();
+        const first = index < 0 || index === visits.length - 1 ? 0 : index;
+        playing = true;
         play.textContent = 'Pause';
         play.setAttribute('aria-pressed', 'true');
-        timer = window.setInterval(() => {
-          const next = current() + 1;
-          select(next);
-          if (next >= visits.length - 1) { stop(); update(); }
-        }, 1750);
-        update();
+        stage.play(first, { opens: first === 0 });
       } else if (action === 'previous' || action === 'next') {
-        stop();
+        halt();
         select(action === 'previous' ? (index < 0 ? visits.length - 2 : index - 1) : index + 1);
       }
     });
   }
 
   // The factory.yaml beside the hall can be folded away; the page remembers the choice.
-  const stage = root.querySelector('.hall-stage');
+  const hallStage = root.querySelector('.hall-stage');
   const yamlToggle = root.querySelector('[data-action="yaml"]');
-  if (stage && yamlToggle) {
+  if (hallStage && yamlToggle) {
     const remembered = () => { try { return window.localStorage.getItem('factory-yaml'); } catch { return null; } };
     const showYaml = shown => {
-      stage.dataset.yaml = shown ? 'shown' : 'hidden';
+      hallStage.dataset.yaml = shown ? 'shown' : 'hidden';
       yamlToggle.setAttribute('aria-pressed', String(shown));
       yamlToggle.textContent = shown ? 'Hide YAML' : 'Show YAML';
     };
     showYaml(remembered() !== 'hidden');
     yamlToggle.hidden = false;
     yamlToggle.addEventListener('click', event => {
-      const shown = stage.dataset.yaml !== 'shown';
+      const shown = hallStage.dataset.yaml !== 'shown';
       showYaml(shown);
       try { window.localStorage.setItem('factory-yaml', shown ? 'shown' : 'hidden'); } catch {}
       if (event.detail) yamlToggle.blur();
@@ -606,7 +685,7 @@ const script = `(() => {
     refresh.hidden = false;
     refresh.addEventListener('click', () => window.location.reload());
     window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !window.location.hash && !timer &&
+      if (document.visibilityState === 'visible' && !window.location.hash && !stage.busy() &&
         !window.getSelection()?.toString() && document.activeElement === document.body) window.location.reload();
     }, 8000);
   }
@@ -615,7 +694,7 @@ const script = `(() => {
     const link = event.target.closest('a[data-site], a[data-visit], a[data-visit-link], a[data-yaml-station]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
     event.preventDefault();
-    stop();
+    halt();
     window.history.pushState(null, '', link.getAttribute('href'));
     update();
   });
@@ -623,8 +702,9 @@ const script = `(() => {
     if (event.key === 'Escape' && window.location.hash) controls?.querySelector('[data-action="overview"]').click();
   });
   window.addEventListener('resize', update);
-  window.addEventListener('hashchange', () => { stop(); update(); });
+  window.addEventListener('hashchange', () => { halt(); update(); });
   update();
+  stage.open();
 })();`;
 
 const scriptHash = createHash('sha256').update(script).digest('base64');

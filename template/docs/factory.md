@@ -36,8 +36,15 @@ its short name on the floor. Colour only marks what needs attention: blocks
 light up once the run has visited them, the lamp blinks green while a station
 runs, the block turns yellow when it waits for you, and the lamp turns red when
 it failed. The rocket on its sled shows the workpiece: an outline while the
-brief is planned, a hull under construction, a finished rocket when a verified
-patch is ready, lifting off at the handoff, and grey after a stop.
+brief is planned, a hull after the build, fins and nose as checks and reviews
+pass, and grey after a stop. Several build stations share the hull in line order.
+Work that is sent back drives the way back and loses the parts that are made again.
+
+The blocks rise when you first open a run. The open hall then follows the line:
+the rocket drives to each new station, which works on it. When the patch is
+verified, the launch board counts down once and the rocket lifts off. **Play run**
+shows it all again. With reduced motion set in your system, the hall shows each
+state without movement.
 
 Select a station visit to see its evidence: prompt, findings, checks with their
 duration and output, what the model did, the tests behind each scenario, the
@@ -187,9 +194,39 @@ Split the build the same way: lead `patched` to another `sprowi.implement`, for
 example from "Build the backend" to "Build the frontend". Each works on the patch
 of the one before and is told by `label` and `instructions` which part is its own.
 Together they count as one round.
-Give a station its own symbol and floor name with `look: { icon: shield, short: Lint }`.
 The older `sprowi.feature` station still builds, checks and reviews in one step,
 without scenario proof or resume.
+
+### Choose the look
+
+`look` changes the hall, not the work: it is optional and never counts as a
+setting of the run. A workflow and each of its stations can have one:
+
+```yaml
+  feature:
+    look: { countdown: 10, finale: fireworks, sign: Tea and rockets }
+    stations:
+      verify:
+        uses: sprowi.verify
+        look: { icon: shield, short: Lint, work: scan }
+```
+
+| Workflow `look` | Values | Default |
+|---|---|---|
+| `opening` | `rise`, `none` | `rise` |
+| `countdown` | seconds from 0 to 10; 0 lifts off at once | `5` |
+| `finale` | `liftoff`, `fireworks`, or `none` to stay on the pad without a countdown | `liftoff` |
+| `sign` | up to 16 characters | `Startup works` |
+
+`countdown` and `finale` need a line with a `factory.handoff`.
+
+| Station `look` | Values | Default |
+|---|---|---|
+| `icon` | `draft`, `scan`, `stamp`, `build`, `flask`, `lens`, `shield`, `wrench`, `launch`, `stop`, `package` | from `uses` |
+| `short` | the name on the floor, up to 14 characters | from `uses` |
+| `work` | what moves while it works: `scan`, `think`, `stamp`, `build`, `test`, `inspect`, `repair`, `none` | from `uses` |
+
+### Choose models and limits
 
 Model stations choose their `engine` (`claude`, `codex`, `opencode` or
 `copilot`) and `model`. A workflow's `budget` caps each engine for the whole run
