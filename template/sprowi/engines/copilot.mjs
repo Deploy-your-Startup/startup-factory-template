@@ -45,7 +45,7 @@ export function readReportedUsage(path, engine) {
   return usage;
 }
 
-export async function run({ engine, prompt, workspace, outputDirectory }) {
+export async function run({ engine, prompt, workspace, outputDirectory, skillsDirectory }) {
   const usagePath = `${outputDirectory}/copilot-usage.json`;
   const eventsFile = createWriteStream(`${outputDirectory}/events.ndjson`, {
     flags: "wx",
@@ -58,6 +58,7 @@ export async function run({ engine, prompt, workspace, outputDirectory }) {
       prompt,
       "-C",
       workspace,
+      ...(skillsDirectory ? ["--add-dir", skillsDirectory] : []),
       "--model",
       engine.model,
       "--effort",

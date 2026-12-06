@@ -20,6 +20,9 @@ export function fixture(engine = "claude") {
   writeFileSync(join(factory, "projects.yaml"), "projects:\n  - name: board-club\n    repo: https://github.com/example-owner/board-club.git\ntooling: []\n");
   writeFileSync(join(factory, "VISION.md"), "Build a small web product, distribute it and learn from real use.\n");
   cpSync(new URL(".gitignore", source), join(factory, ".gitignore"));
+  // The shipped line names this skill. The hub's copy is used before one installed on the machine.
+  mkdirSync(join(factory, "skills/deploy-your-startup"), { recursive: true });
+  writeFileSync(join(factory, "skills/deploy-your-startup/SKILL.md"), "---\nname: deploy-your-startup\ndescription: How this product is built: checks and deployment.\n---\n\nUse the project's own commands.\n");
   mkdirSync(join(factory, "projects/startups/board-club/docs"), { recursive: true });
   writeFileSync(join(factory, "projects/startups/board-club/docs/product.md"), "# board-club product\n\n## What it is\n\nFriends draw one board game a month.\n");
   const configPath = join(factory, "sprowi/config.default.json");

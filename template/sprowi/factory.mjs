@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { hubRoot, loadConfig, readJson, registryProjects } from "./lib.mjs";
 import { compareRuns } from "./factory-comparison.mjs";
-import { configWithBudget, loadFactory } from "./factory-definition.mjs";
+import { configWithBudget, loadFactory, workflowKind } from "./factory-definition.mjs";
 import { renderFactoryIndex, renderFactoryReport } from "./factory-report.mjs";
 import { generateDiscoveryPreview, prepareDiscovery } from "./discovery.mjs";
 import { buildFeature, nextFeatureSettings, openBrief, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
 import { publish, receivedBy } from "./factory-handoffs.mjs";
 import { closeLine, grantResume, handOffCandidate, lineActions, resumePoint } from "./factory-line.mjs";
 import { changedSettings, changeText, chooseModel, describeSettings, fingerprint, stationTuning, tuneStation, withCurrentPrompts } from "./factory-settings.mjs";
+import { openSkills, pinSkills, resolveSkills } from "./factory-skills.mjs";
 import { selectIdea } from "./experiment.mjs";
 
 const playbook = join(hubRoot, "factory.yaml");
@@ -37,7 +38,7 @@ const help = `The Startup Factory
   scripts/sprowi.sh factory open [--print]       see the hall, current work and previous runs
   scripts/sprowi.sh factory check [--for <startup>]   validate a playbook and show what changed since the last run
   scripts/sprowi.sh factory run discovery [--for <startup>] [--engine <name>] [--research-file <json>]
-  scripts/sprowi.sh factory run feature --for <startup> --task <task>
+  scripts/sprowi.sh factory run feature --for <startup> --task <task>   or any workflow of the startup's playbook
   scripts/sprowi.sh factory approve <run-id>    start a feature from its approved brief
   scripts/sprowi.sh factory resume <run-id> [--rounds <n>]   continue a stopped feature with a fresh budget
   scripts/sprowi.sh factory deliver <run-id>    push a verified patch and open a draft pull request
@@ -168,17 +169,19 @@ function loadHistory() {
     });
 }
 
-// The runs of one line: the same workflow for the same startup.
-function runsOf(history, workflow, target) {
-  return history.filter((run) => run.workflow === workflow &&
-    (workflow === "discovery" || (run.target ?? run.feature?.project) === target));
+const startupOf = (run) => (workflowKind(run.definition) === "discovery" ? undefined : run.target ?? run.feature?.project);
+
+// The runs of one line: the same workflow for the same startup. Discovery has
+// one line, whichever startup it looks at.
+function runsOf(history, workflow, startup) {
+  return history.filter((run) => run.workflow === workflow && startupOf(run) === startup);
 }
 
 const lastSettings = (history) => history.find(({ settings }) => settings);
 
 // Pins what a run works with and what differs from the line's previous run.
 function recordSettings(run, values) {
-  const earlier = runsOf(loadHistory(), run.workflow, run.target).filter(({ id }) => id < run.id);
+  const earlier = runsOf(loadHistory(), run.workflow, startupOf(run)).filter(({ id }) => id < run.id);
   const previous = lastSettings(earlier);
   run.settings = {
     fingerprint: fingerprint(values), values,
@@ -207,47 +210,62 @@ function startupPlaybook(target, startup) {
     : hubPlaybook();
 }
 
-function workshopDefinition(factory, target) {
-  if (!target) return { definition: factory.workflows.discovery, playbook: hubPlaybook() };
+const workflowsOf = (factory, kind) => Object.entries(factory?.workflows ?? {}).filter(([, definition]) => workflowKind(definition) === kind);
+
+// A startup's playbook, read once per process, and how ready the startup is.
+function prepareWorkshop(target) {
   if (!preparedWorkshops.has(target)) {
-    const path = join(hubRoot, "projects/startups", target);
-    let definition;
-    let source = hubPlaybook();
-    let configured = false;
-    let description = "Uses the Factory's default feature line.";
-    if (existsSync(path)) {
+    let workshop = { configured: false, description: "Clone this startup to start a run." };
+    if (existsSync(join(hubRoot, "projects/startups", target))) {
       try {
         const startup = readStartupPlaybook(target);
-        configured = startup.configured;
-        definition = startup.factory?.workflows.feature;
-        source = startupPlaybook(target, startup);
-        if (!configured) description = "Add startup-interface.yaml to connect project checks.";
-        else if (definition) description = "Uses this startup's own factory.yaml.";
+        workshop = {
+          configured: startup.configured, factory: startup.factory, playbook: startupPlaybook(target, startup),
+          description: !startup.configured ? "Add startup-interface.yaml to connect project checks."
+            : startup.factory ? "Uses this startup's own factory.yaml." : "Uses the Factory's default line.",
+        };
       } catch {
-        description = "Check this startup's factory.yaml before starting a run.";
+        workshop.description = "Check this startup's factory.yaml before starting a run.";
       }
-    } else {
-      description = "Clone this startup to start a run.";
     }
-    preparedWorkshops.set(target, { definition, description, configured, playbook: definition ? source : hubPlaybook() });
+    preparedWorkshops.set(target, workshop);
   }
-  const workshop = preparedWorkshops.get(target);
-  return { definition: workshop.definition ?? factory.workflows.feature, playbook: workshop.playbook };
+  return preparedWorkshops.get(target);
+}
+
+// One hall per line: every Discovery workflow of the hub, and every other
+// workflow of each startup's playbook. A workflow with recorded runs keeps its
+// hall after it left the playbook.
+function listRooms(factory, history) {
+  startupRegistry ??= registryProjects().filter(({ name }) => projectId.test(name));
+  const withRecorded = (workflows, startup, kind) => {
+    const lines = new Map(workflows);
+    for (const run of history) {
+      if (workflowKind(run.definition) === kind && startupOf(run) === startup && !lines.has(run.workflow)) lines.set(run.workflow, run.definition);
+    }
+    return [...lines];
+  };
+  const discovery = withRecorded(workflowsOf(factory, "discovery"), undefined, "discovery").map(([workflow, definition]) => ({
+    label: workflow === "discovery" ? "Discovery" : workflow, slug: workflow === "discovery" ? workflow : "discovery-" + workflow,
+    workflow, definition, status: "ready", playbook: hubPlaybook(), description: "Research and test new ideas.",
+  }));
+  const startups = startupRegistry.flatMap(({ name }) => {
+    const { configured, description, factory: own, playbook = hubPlaybook() } = prepareWorkshop(name);
+    return withRecorded(workflowsOf(own ?? factory, "feature"), name, "feature").map(([workflow, definition]) => ({
+      label: workflow === "feature" ? name : name + " · " + workflow,
+      // Two underscores: a startup's name may itself end in a workflow's name.
+      slug: "startup-" + name + (workflow === "feature" ? "" : "__" + workflow),
+      workflow, target: name, definition, status: configured ? "ready" : "setup", playbook, description,
+    }));
+  });
+  return [...discovery, ...startups];
 }
 
 function renderWorkshops(factory, history) {
-  startupRegistry ??= registryProjects().filter(({ name }) => projectId.test(name));
-  const rooms = [
-    { label: "Discovery", slug: "discovery", workflow: "discovery", description: "Research and test new ideas." },
-    ...startupRegistry.map(({ name }) => ({ label: name, target: name, slug: "startup-" + name, workflow: "feature" })),
-  ];
-  return rooms.flatMap(({ label, target, slug, workflow, description }) => {
+  return listRooms(factory, history).map(({ label, target, slug, workflow, status, description, ...prepared }) => {
     const scoped = runsOf(history, workflow, target);
     const latest = scoped.find((run) => run.status === "running") ?? scoped[0];
-    const prepared = workshopDefinition(factory, target);
     const definition = latest?.definition ?? prepared.definition;
-    if (!definition) return [];
-    const status = target && !preparedWorkshops.get(target)?.configured ? "setup" : "ready";
     // A run records the playbook it ran; older runs show the current file, marked as such.
     const playbook = latest ? latest.playbook ?? { ...prepared.playbook, current: true } : prepared.playbook;
     const workshop = { name: label, workflow, target, definition, status, visits: [], ...latest, playbook };
@@ -258,14 +276,11 @@ function renderWorkshops(factory, history) {
       indexPath: "../index.html",
       reportPath: latest ? "../" + latest.id + "/report.html" : undefined,
       history: scoped.slice(0, shownRuns),
-      comparison: workflow === "feature" ? compareRuns(scoped) : undefined,
+      comparison: target ? compareRuns(scoped) : undefined,
       monitor: true,
       readPatch: latest ? patchReader(runDirectory(latest.id)) : undefined,
     }));
-    return [{
-      label, href, workflow, status, run: latest, definition, playbook,
-      description: description ?? preparedWorkshops.get(target)?.description,
-    }];
+    return { label, href, workflow, status, run: latest, definition, playbook, description };
   });
 }
 
@@ -324,38 +339,46 @@ function discoveryConfig({ research, run }) {
   return { ...configWithBudget(loadConfig("startup-factory"), run.definition.budget), engine: research.engine.name };
 }
 
-function discoverySettings(context) {
+function discoverySettings(context, skills) {
   const { run, options } = context;
   const path = "sprowi/discovery/";
   const profile = "sprowi/projects/startup-factory.json";
   return describeSettings({
-    workflow: run.workflow, definition: run.definition, config: discoveryConfig(context), overrides: options,
+    workflow: run.workflow, definition: run.definition, config: discoveryConfig(context), overrides: options, skills,
     profile: { path: profile, values: readJson(join(hubRoot, profile)) }, enginePath: path + "config.json", commandsPath: profile,
     documents: [["task", "Task", "task.md"], ["review", "Review instructions", "review.md"], ["discovery", "Discovery configuration", "config.json"]]
       .map(([name, label, file]) => ({ name, label, path: path + file, content: readFileSync(join(hubRoot, path, file)) })),
   });
 }
 
+function publishSkills({ run, directory }, visit, skills) {
+  run.skills = skills;
+  for (const { name } of skills) publish({ directory }, visit, { kind: "skill", name, label: "Skill " + name, path: "skills/" + name + "/SKILL.md" });
+}
+
 const stationActions = {
   ...lineActions,
 
   async "discovery.research"(context, visit) {
+    const skills = resolveSkills(context.run.definition);
     const { engine } = chooseModel(context.options, modelStation(context.run.definition, "sprowi.discovery"));
     context.research = await prepareDiscovery({ ...context.options, engine });
     atomicWrite(join(context.directory, "research.json"), JSON.stringify(context.research.report, null, 2) + "\n");
     publish(context, visit, { kind: "research", label: "Research sources", path: "research.json" });
-    recordSettings(context.run, discoverySettings(context));
+    publishSkills(context, visit, pinSkills(skills, context.directory));
+    recordSettings(context.run, discoverySettings(context, skills));
     return { outcome: "ready" };
   },
 
   async "sprowi.discovery"(context, visit) {
     const station = context.run.definition.stations[visit.station];
-    const { engine, machine } = tuneStation(discoveryConfig(context), context.options, station);
+    const skills = openSkills(context.run, context.directory, station);
+    const { engine, machine } = tuneStation(discoveryConfig(context), context.options, station, skills);
     visit.machine = machine;
     visit.call = visit.station;
     checkpoint(context);
     const result = await generateDiscoveryPreview({
-      options: { ...context.options, model: engine.model, tuning: stationTuning(station), budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
+      options: { ...context.options, model: engine.model, tuning: stationTuning(station, skills), budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
       prepared: context.research,
       directory: context.directory,
       onProgress: measuredProgress(context, visit),
@@ -377,8 +400,8 @@ const stationActions = {
 
   "feature.prepare"(context, visit) {
     const overrides = { engine: context.options.engine, model: context.options.model };
-    const { settings, ...feature } = prepareFeature({
-      ...context.options, overrides, budget: context.run.definition.budget, definition: context.run.definition,
+    const { settings, skills, ...feature } = prepareFeature({
+      ...context.options, workflow: context.run.workflow, overrides, budget: context.run.definition.budget, definition: context.run.definition,
     }, context.directory);
     context.run.feature = feature;
     context.run.overrides = overrides;
@@ -388,6 +411,7 @@ const stationActions = {
     for (const name of context.run.feature.inputNames) {
       publish(context, visit, { kind: "brief", label: briefLabels[name] ?? name, path: "brief/" + name });
     }
+    publishSkills(context, visit, skills);
     visit.scenarios = context.run.feature.scenarios;
     return { outcome: "ready" };
   },
@@ -405,8 +429,9 @@ const stationActions = {
 
   async "sprowi.feature"(context, visit) {
     const { feature, overrides, definition } = context.run;
+    const station = definition.stations[visit.station];
     const result = await buildFeature(feature, context.directory, {
-      station: definition.stations[visit.station], overrides,
+      station, skills: openSkills(context.run, context.directory, station), overrides,
       onStart(machine) {
         visit.machine = machine;
         visit.call = visit.station;
@@ -466,7 +491,7 @@ async function execute(context, stationId, incoming) {
   while (stationId) {
     const station = run.definition.stations[stationId];
     const visit = { id: run.visits.length + 1, station: stationId, startedAt: now(), status: "running", input: incoming };
-    visit.inputs = receivedBy(station.uses, run.visits);
+    visit.inputs = receivedBy(station, run.visits);
     run.visits.push(visit);
     checkpoint(context);
     let result;
@@ -517,18 +542,23 @@ async function execute(context, stationId, incoming) {
 }
 
 async function start(factory, workflow, options) {
-  if (!Object.hasOwn(factory.workflows, workflow)) throw new Error("Unknown workflow " + workflow + ".");
-  const startup = workflow === "feature" && options.for ? readStartupPlaybook(options.for) : null;
+  // The startup's own playbook decides which workflows it has. Discovery belongs to the hub.
+  const own = Object.hasOwn(factory.workflows, workflow) ? factory.workflows[workflow] : undefined;
+  const startup = options.for && workflowKind(own) === "feature" ? readStartupPlaybook(options.for) : null;
   const chosen = startup?.factory ?? factory;
-  if (!Object.hasOwn(chosen.workflows, workflow)) throw new Error("This startup has no " + workflow + " workflow.");
+  if (!Object.hasOwn(chosen.workflows, workflow)) {
+    throw new Error((startup ? options.for + " has no workflow " : "Unknown workflow ") + workflow + ". Available: " + Object.keys(chosen.workflows).join(", ") + ".");
+  }
+  const kind = workflowKind(chosen.workflows[workflow]);
+  if (startup?.factory && kind === "discovery") throw new Error("Discovery workflows run from the hub's factory.yaml.");
   const definition = chosen.workflows[workflow];
   options.startupRevision = startup?.revision;
   const startedAt = now();
   const id = startedAt.replaceAll(":", "-").replace(".", "-") + "-" + randomUUID();
   const directory = runDirectory(id);
   mkdirSync(directory, { mode: 0o700 });
-  const title = workflow === "discovery" ? (options.for ? "Ideas for " + options.for : "Discover startup ideas") : options.task;
-  const playbookSource = workflow === "feature" && options.for ? startupPlaybook(options.for, startup) : hubPlaybook();
+  const title = kind === "discovery" ? (options.for ? "Ideas for " + options.for : "Discover startup ideas") : options.task;
+  const playbookSource = startup ? startupPlaybook(options.for, startup) : hubPlaybook();
   const run = { version: 1, id, name: chosen.name, title, target: options.for, workflow, definition, playbook: playbookSource, startedAt, status: "running", pid: process.pid, visits: [] };
   const context = { factory, run, directory, options };
   checkpoint(context);
@@ -661,10 +691,10 @@ async function decide(id, action, ideaFile, slug) {
 }
 
 // What the next run would do differently from the last one.
-function printChangedSettings(name, definition) {
-  const settings = nextFeatureSettings(name, definition);
-  const last = existsSync(runs) ? lastSettings(runsOf(loadHistory(), "feature", name)) : undefined;
-  console.log("Settings " + fingerprint(settings).slice(0, 12));
+function printChangedSettings(name, workflow, definition) {
+  const settings = nextFeatureSettings(name, workflow, definition);
+  const last = existsSync(runs) ? lastSettings(runsOf(loadHistory(), workflow, name)) : undefined;
+  console.log("Settings of " + workflow + " " + fingerprint(settings).slice(0, 12));
   if (!last) return console.log("No earlier run to compare with.");
   const changes = changedSettings(last.settings.values, settings);
   console.log(changes.length ? "Changed since the last run:" : "Unchanged since the last run.");
@@ -682,8 +712,8 @@ export async function factoryCommand(args) {
     const startup = values.for ? readStartupPlaybook(values.for) : null;
     const factory = startup?.factory ?? loadFactory(playbook);
     console.log("Factory workflows: " + Object.keys(factory.workflows).join(", "));
-    if (startup) console.log(startup.factory ? "Startup playbook at " + startup.revision.slice(0, 12) : "Using the shared feature playbook.");
-    if (startup?.configured && factory.workflows.feature) printChangedSettings(values.for, factory.workflows.feature);
+    if (startup) console.log(startup.factory ? "Startup playbook at " + startup.revision.slice(0, 12) : "Using the shared playbook.");
+    if (startup?.configured) for (const [workflow, definition] of workflowsOf(factory, "feature")) printChangedSettings(values.for, workflow, definition);
     return;
   }
   ensureRunRoot();

@@ -358,10 +358,13 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
   function runEngine(engine, mode, call, extraArguments, context = {}) {
     const budget = remainingEngine(engine, usages.filter((usage) => usage.engine === engine.name));
     if (!budget) return { ok: false, reason: BUDGET_USED, limitReached: true };
-    // A Factory station can bring its own step limit and instructions.
-    const { name, maxSteps = config.limits.maxSteps, instructions, ...settings } = budget;
+    // A Factory station can bring its own step limit, instructions and skills.
+    // The sandbox reads the skills from its read-only input, for this call only.
+    const { name, maxSteps = config.limits.maxSteps, instructions, skills = [], ...settings } = budget;
+    rmSync(join(input, "skills"), { recursive: true, force: true });
+    for (const skill of skills) cpSync(skill.folder, join(input, "skills", skill.name), { recursive: true });
     writeConfig(effectiveConfigPath, {
-      ...config, ...context, instructions, limits: { ...config.limits, maxSteps },
+      ...config, ...context, instructions, skills: skills.map(({ name, description }) => ({ name, description })), limits: { ...config.limits, maxSteps },
       engine: name, engines: { ...config.engines, [name]: settings },
     });
     const callOutput = join(output, call);

@@ -121,6 +121,11 @@ line and removes its sandboxes. After a crash, check `sbx ls` for leftovers.
 
 ## Connect a startup
 
+A line asks for names such as `checks.test`. The startup's
+`startup-interface.yaml` says what they mean there, so the same line works for
+every stack. [ADR 0002](adr/0002-call-startups-through-their-interface.md)
+explains the split.
+
 Commit both files at the root of the startup repository. Its `factory.yaml`
 defines the feature line. Start with the hub's `feature` workflow, set the
 factory name and tune the stations for the startup. Point resource IDs in
@@ -175,6 +180,10 @@ You can reorder, repeat or drop stations, but not the guarantees: without an
 approval there is no build, and without checks and a review there is no handoff.
 Split the checks over several `sprowi.verify` stations with
 `checks: [checks.lint]`; together they must run every check the startup offers.
+Split the build the same way: lead `patched` to another `sprowi.implement`, for
+example from "Build the backend" to "Build the frontend". Each works on the patch
+of the one before and is told by `label` and `instructions` which part is its own.
+Together they count as one round.
 Give a station its own symbol and floor name with `look: { icon: shield, short: Lint }`.
 The older `sprowi.feature` station still builds, checks and reviews in one step,
 without scenario proof or resume.
@@ -199,6 +208,7 @@ with `costUsd`, `tokens` or `credits`:
         maxSteps: 60
         instructions: |
           Write the failing test first.
+        skills: [deploy-your-startup]
 ```
 
 | Setting | Effect |
@@ -206,6 +216,37 @@ with `costUsd`, `tokens` or `credits`:
 | `effort` | how long the model thinks: `none`, `low`, `medium`, `high`, `xhigh` or `max`; the model has to support the level, and Claude has no `none` |
 | `maxSteps` | ends a call after this many steps, with Claude and OpenCode only |
 | `instructions` | a text every model call of this station gets, in addition to the review instructions and the startup's `AGENTS.md` |
+| `skills` | up to eight agent skills this station reads before it starts |
+
+### Give a station skills
+
+Name a skill by its folder. The Factory takes the first `SKILL.md` it finds:
+
+1. in the startup at the pinned commit: `skills/`, `.agents/skills/`, `.claude/skills/`
+2. in the same folders of the hub
+3. among your installed skills, such as `~/.agents/skills/` and `~/.claude/skills/`
+
+A missing skill stops the run before the first model call. The run keeps a copy
+of each skill. You read it at the approval, and the station works with exactly
+that text. A changed skill counts as a changed setting in the comparison. The
+sandbox sees only the skills its station names, never your other installed ones.
+
+A skill gives knowledge, not access. The `deploy-your-startup` skill tells the
+build how these startups are structured, but the sandbox has no `startup` CLI,
+no Vault password and no server. Deploying stays your step after the handoff.
+
+### Add another line
+
+`workflows` can hold lines with names of your choice, such as `bugfix` with
+fewer stations. A line that starts with `feature.prepare` takes a startup task:
+
+```bash
+./scripts/sprowi.sh factory run bugfix --for <startup> --task <task> --open
+```
+
+Each line of a startup has its own hall and its own comparison.
+
+### See and override the settings
 
 What the YAML leaves out comes from `sprowi/config.default.json`, which also
 holds the credentials' Keychain services. `--engine` and `--model` override the
@@ -220,7 +261,15 @@ the same report from its recorded data:
 ./scripts/sprowi.sh factory report <run-id> --open
 ```
 
-## Find out whether a change helped
+## Run a line in
+
+Like a production line in a plant, a new line needs trial runs before you rely on
+it. Pick a few typical tasks, run them, turn one knob and run them again. You can
+run the same task as often as you like: each patch stays on your machine until
+you deliver it. Every run uses model budget, so start with small tasks. Return to
+this phase when you change the model or the startup takes on another kind of work.
+
+### Find out whether a change helped
 
 Change one setting, commit it in the startup and look at the difference before
 the next run:
