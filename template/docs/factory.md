@@ -137,6 +137,9 @@ actions supply the checks and hub settings still supply the engine and limits.
 
 ## Adjust the production line
 
+[ADR 0001](adr/0001-tune-factories-from-measured-runs.md) explains why settings,
+artifacts and measurements belong together.
+
 `factory.yaml` sets the stations, transitions, artifact labels and round limits.
 These stations make up a feature line:
 
