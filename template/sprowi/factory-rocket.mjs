@@ -32,7 +32,25 @@ const tools = {
 // A board on the launch tower. The page counts it down.
 const board = `<g class="board"><path class="rig" d="M43 -128v-8"/><rect class="board-back" x="18" y="-184" width="88" height="48" rx="5"/><path class="board-line" d="M18 -172h88"/><text class="board-top" x="62" y="-175.5" text-anchor="middle">LIFT-OFF</text><text class="board-count" data-count x="62" y="-146" text-anchor="middle">GO</text></g>`;
 const puffs = (name, list) => `<g class="${name}">${list.map(([x, y, r], index) => `<circle style="--i:${index};--dx:${x}px;--dy:${y}px" r="${r}"/>`).join('')}</g>`;
-const smoke = puffs('smoke', [[-74, 8, 15], [-52, 20, 19], [-26, 26, 16], [4, 28, 20], [34, 22, 17], [62, 10, 19], [84, -2, 14], [-96, -2, 11]]);
+// The clouds of a launch roll over the floor: the far half behind the rocket, the near half in front of it.
+const tones = ['#f3f1ee', '#cfd4da', '#ffe0c0', '#b4bbc3', '#e2dfdb', '#dde1e6', '#f2d9c2'];
+const clouds = Array.from({ length: 30 }, (_, index) => {
+  const turn = index * 2.4;
+  const reach = 70 + (index * 37) % 120;
+  return { x: Math.round(Math.cos(turn) * reach), y: Math.round(Math.sin(turn) * reach * .52), r: 17 + (index * 7) % 19, index };
+});
+const smoke = (name, list) => `<g class="smoke ${name}">${list.map(({ x, y, r, index }) =>
+  `<circle style="--i:${index % 10};--dx:${x}px;--dy:${y}px" fill="${tones[index % tones.length]}" r="${r}"/>`).join('')}</g>`;
+const waves = `<g class="waves">${[0, 1, 2].map(index => `<ellipse style="--i:${index}" rx="40" ry="22"/>`).join('')}</g>`;
+const embers = `<g class="embers">${Array.from({ length: 18 }, (_, index) =>
+  `<circle style="--i:${index % 6};--dx:${Math.round(Math.cos(index * 2.1) * (80 + index * 47 % 110))}px;--dy:${-20 - index * 29 % 120}px" r="${2 + index % 3}"/>`).join('')}</g>`;
+// How far up the rocket is at a time from 0 to 1. It starts heavily, so the column grows with it.
+const climbAt = time => time ** 2.6;
+const heights = Array.from({ length: 34 }, (_, index) => (index + .5) / 34);
+const column = `<g class="column">${heights.map((height, index) =>
+  `<g style="--f:${height.toFixed(3)};--at:${(height ** (1 / 2.6)).toFixed(3)}"><circle fill="${tones[index % 2]}" r="${15 - index % 3 * 3}" cx="${[-6, 7, -2, 4, 0][index % 5]}"/></g>`).join('')}</g>`;
+const lift = [0, .12, .25, .38, .5, .62, .74, .87].map(time =>
+  `${time * 100}% { transform: translateY(calc((var(--climb) - var(--sky)) * ${-climbAt(time).toFixed(4)}px)) scale(${time < .4 ? (1 + time * .4).toFixed(3) : `calc(1.16 - (1.16 - var(--far)) * ${((time - .4) / .6).toFixed(3)})`}); }`).join(' ');
 const vent = puffs('vent', [[-58, -6, 9], [56, 4, 10], [-46, 14, 8], [64, -14, 8]]);
 const burst = (x, y, size, colour, index) => `<g transform="translate(${x} ${y}) scale(${size})"><g class="burst ${colour}" style="--i:${index}">${Array.from({ length: 12 }, (_, ray) =>
   `<path transform="rotate(${ray * 30})" d="M0 ${ray % 2 ? -10 : -14}V${ray % 2 ? -22 : -32}"/>`).join('')}</g></g>`;
@@ -40,9 +58,9 @@ const burst = (x, y, size, colour, index) => `<g transform="translate(${x} ${y})
 export function renderRocket() {
   return `<svg class="pallet-svg" viewBox="${ROCKET_BOX.x} ${ROCKET_BOX.y} ${ROCKET_BOX.w} ${ROCKET_BOX.h}" aria-hidden="true" focusable="false">
     <polygon class="sled-s" points="-29.4,-3 5.2,17 5.2,12 -29.4,-8"/><polygon class="sled-s" points="29.4,3 5.2,17 5.2,12 29.4,-2"/><polygon class="sled-t" points="-5.2,-22 29.4,-2 5.2,12 -29.4,-8"/>
-    <rect class="trail" x="-3.5" width="7" height="1"/>${vent}${smoke}
-    <g class="rocket"><g class="shell"><g transform="translate(0 -4) scale(1.9)">
-      <path class="flame" d="M-6 -4Q0 22 6 -4Z"/>
+    ${waves}<rect class="trail" x="-3.5" width="7" height="1"/>${column}${vent}${smoke('smoke-far', clouds.filter(({ y }) => y < 0))}
+    <g class="twinkle">${star(0, 0, 52, 0)}</g><g class="rocket"><g class="shell"><g transform="translate(0 -4) scale(1.9)">
+      <g class="flame"><path class="fire" d="M-8 -5Q-12 12 0 52Q12 12 8 -5Z"/><path class="heat" d="M-6 -5Q-8 8 0 34Q8 8 6 -5Z"/><path class="core" d="M-3.5 -5Q-4 4 0 18Q4 4 3.5 -5Z"/></g>
       <path class="holo" d="${SILHOUETTE}"/>
       <g class="part part-fins"><path class="red" d="M-10 -24L-19 -6L-10 -10Z"/><path class="red" d="M10 -24L19 -6L10 -10Z"/></g>
       <g class="part part-base"><path class="darkp" d="M-6 -10H6L8 -4H-8Z"/><path class="white" d="M-10 -22H10V-10H-10Z"/></g>
@@ -50,14 +68,15 @@ export function renderRocket() {
       <g class="part part-top"><path class="white" d="M-10 -44.5H10V-33H-10Z"/></g>
       <g class="part part-nose"><path class="red" d="M0 -64C7 -56 10 -49 10 -44L-10 -44C-10 -49 -7 -56 0 -64Z"/><circle class="glass" cx="0" cy="-35" r="4"/></g>
     </g></g></g>
-    <g class="fireworks">${burst(-74, 34, 1, 'gold', 0)}${burst(58, 18, 1.25, 'mint', 1)}${burst(-8, 92, .9, 'rose', 2)}</g>
+    ${smoke('smoke-near', clouds.filter(({ y }) => y >= 0))}${embers}
+    <g class="fireworks">${burst(-104, 30, 1.7, 'gold', 0)}${burst(-40, 128, 1.4, 'mint', 1)}${burst(72, 84, 1.9, 'rose', 2)}</g>
     ${Object.entries(tools).map(([name, drawing]) => `<g class="tool tool-${name}">${drawing}</g>`).join('')}${board}</svg>`;
 }
 
 const shows = name => `.pallet[data-working='true'][data-work='${name}'] .tool-${name}`;
 
 export const rocketStyle = `
-.pallet { --sky: 70; --far: .42; position: absolute; z-index: 4; left: var(--x); top: var(--y); width: var(--w); aspect-ratio: 92 / 168; transform: translate(-50%, -89.3%); pointer-events: none; transition: left 620ms cubic-bezier(.22,.74,.24,1), top 620ms cubic-bezier(.22,.74,.24,1); }
+.pallet { --sky: 76; --far: .52; --lift: 4.4s; position: absolute; z-index: 4; left: var(--x); top: var(--y); width: var(--w); aspect-ratio: 92 / 168; transform: translate(-50%, -89.3%); pointer-events: none; transition: left 620ms cubic-bezier(.22,.74,.24,1), top 620ms cubic-bezier(.22,.74,.24,1); }
 /* Where a launched rocket ends: this far below the top edge, and below the button on a phone. */
 @container (max-width: 560px) { .pallet { --sky: 235; --far: .7; } }
 .pallet[data-staged='true'] { transition: none; }
@@ -102,21 +121,42 @@ ${Object.keys(tools).map(shows).join(', ')} { display: inline; }
 .pallet .board-top { fill: #a4a8ae; font: 650 7.5px var(--mono, monospace); letter-spacing: .16em; }
 .pallet .board-count { fill: #ffd27b; font: 800 25px var(--mono, monospace); transform-box: fill-box; transform-origin: center; }
 .pallet[data-ignition='true'] .board-count { fill: #ffa871; }
-.pallet :is(.vent, .smoke) circle { fill: #dfe4ea; opacity: 0; }
+.pallet :is(.vent, .smoke) circle { opacity: 0; } .pallet .vent circle { fill: #dfe4ea; }
 .pallet .vent { display: none; } .pallet[data-countdown='true'] .vent { display: inline; }
 .pallet .vent circle { animation: rocket-vent 1.4s linear calc(var(--i) * -.35s) infinite; }
-.pallet .flame { display: none; fill: #ffa871; transform-box: fill-box; transform-origin: 50% 0; animation: hall-flicker .09s steps(2) infinite; }
+.pallet .flame { display: none; } .pallet .flame path { transform-box: fill-box; transform-origin: 50% 0; animation: rocket-burn .11s steps(2) infinite; }
+.pallet .fire { fill: #ff7a3d; } .pallet .heat { fill: #ffc454; } .pallet .core { fill: #fffaf0; }
+.pallet[data-ignition='true'] .flame { transform: scaleY(.55); }
+/* The engine lights the floor. */
+.pallet::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 89.3%; width: 760%; aspect-ratio: 1.9; transform: translate(-50%, -50%); opacity: 0; background: radial-gradient(closest-side, #ffd9a0d9, #ff9a4d80 28%, #ff7a3d33 58%, transparent); }
+.pallet[data-ignition='true']::before { opacity: .6; transform: translate(-50%, -50%) scale(.6); transition: opacity .5s, transform 1.8s; }
+.pallet[data-flight='true']::before { animation: rocket-glow 3.4s ease-out both; }
 .pallet:is([data-ignition='true'], [data-flight='true']) .flame { display: inline; }
 .pallet[data-ignition='true'] .shell { animation: rocket-rumble .13s steps(2) infinite; }
 .pallet .trail { display: none; fill: #dfe4ea; opacity: .16; transform: scaleY(calc(var(--sky) - var(--climb))); }
-.pallet[data-flight='true'] .trail { display: inline; animation: rocket-trail 3.2s cubic-bezier(.6,0,.75,.55) both; }
-.pallet[data-flight='true'] .rocket { transform: translateY(calc((var(--climb) - var(--sky)) * -1px)) scale(var(--far)); animation: rocket-lift 3.2s cubic-bezier(.6,0,.75,.55) both; }
-.pallet[data-flight='true'] .smoke circle { animation: rocket-smoke 3s cubic-bezier(.1,.7,.3,1) calc(var(--i) * .05s) both; }
+.pallet[data-flight='true'] .trail { display: inline; animation: rocket-trail 1.2s var(--lift) both; }
+.pallet[data-flight='true'] .rocket { transform: translateY(calc((var(--climb) - var(--sky)) * -1px)) scale(var(--far)); animation: rocket-lift var(--lift) linear both; }
+.pallet[data-flight='true'] .shell { animation: rocket-rumble .13s steps(2) 16; }
+.pallet[data-flight='true'] .smoke circle { animation: rocket-smoke 4.6s cubic-bezier(.08,.72,.25,1) calc(var(--i) * .13s) both; }
+.pallet .column g { transform: translateY(calc((var(--climb) - var(--sky)) * var(--f) * -1px)); }
+.pallet .column circle { opacity: 0; transform-box: fill-box; transform-origin: center; }
+.pallet[data-flight='true'] .column circle { animation: rocket-column 2.8s ease-out calc(var(--lift) * var(--at)) both; }
+.pallet .waves ellipse { fill: none; stroke: #ffe3c2; stroke-width: 3; vector-effect: non-scaling-stroke; opacity: 0; }
+.pallet[data-flight='true'] .waves ellipse { animation: rocket-wave 1.5s ease-out calc(var(--i) * .32s) both; }
+.pallet .embers circle { fill: #ffc454; opacity: 0; }
+.pallet[data-flight='true'] .embers circle { animation: rocket-ember 1.5s cubic-bezier(.1,.6,.4,1) calc(var(--i) * .22s) both; }
+.pallet .twinkle { opacity: 0; transform: translateY(calc((var(--climb) - var(--sky) + 34) * -1px)); }
+.pallet .twinkle .spark-star { animation: none; }
+.pallet[data-flight='true'] .twinkle { animation: rocket-twinkle 1s ease-out calc(var(--lift) - .15s) both; }
+/* The hall shakes with the engine, and the camera pulls back slowly. */
+.hall-canvas:has(.pallet[data-ignition='true']) .hall-svg { animation: hall-quake .16s steps(2) infinite; }
+.hall-canvas:has(.pallet[data-flight='true']) .hall-svg { animation: hall-quake .16s steps(2) 13; }
+.hall-camera:has(.pallet[data-flight='true']) { transition-duration: 2.4s; transition-timing-function: cubic-bezier(.45,0,.3,1); }
 .pallet[data-flight='true'] .board { opacity: 0; animation: rocket-board 1.5s both; }
 .pallet .fireworks { display: none; transform: translateY(calc((var(--climb) - var(--sky)) * -1px)); }
 .pallet[data-finale='fireworks'][data-flight='true'] .fireworks { display: inline; }
 .pallet .burst { opacity: .6; }
-.pallet[data-flight='true'] .burst { animation: rocket-burst 1.5s cubic-bezier(.1,.7,.3,1) calc(2.9s + var(--i) * .35s) both; }
+.pallet[data-flight='true'] .burst { animation: rocket-burst 1.5s cubic-bezier(.1,.7,.3,1) calc(var(--lift) - .2s + var(--i) * .35s) both; }
 .pallet .burst path { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
 .pallet .gold { color: #ffd27b; } .pallet .mint { color: #92e4ba; } .pallet .rose { color: #ffa096; }
 @keyframes tool-scan { from { transform: translateY(-122px); } to { transform: translateY(-8px); } }
@@ -133,9 +173,16 @@ ${Object.keys(tools).map(shows).join(', ')} { display: inline; }
 @keyframes rocket-jolt { 20% { transform: translateX(-7px) rotate(-4deg); } 45% { transform: translateX(6px) rotate(3deg); } 70% { transform: translateX(-3px) rotate(-1deg); } }
 @keyframes rocket-rumble { 50% { transform: translate(1.6px, -1px); } }
 @keyframes rocket-vent { from { transform: translate(0, -2px) scale(.4); opacity: 0; } 25% { opacity: .8; } to { transform: translate(var(--dx), var(--dy)) scale(1.5); opacity: 0; } }
-@keyframes rocket-smoke { 0% { transform: scale(.3); opacity: 0; } 12% { opacity: .75; } 100% { transform: translate(var(--dx), var(--dy)) scale(1.7); opacity: 0; } }
-@keyframes rocket-lift { 0% { transform: translateY(0) scale(1); } }
-@keyframes rocket-trail { 0% { transform: scaleY(0); opacity: .5; } }
+@keyframes rocket-smoke { 0% { transform: scale(.2); opacity: 0; } 10% { opacity: .95; } 55% { opacity: .8; } 100% { transform: translate(var(--dx), var(--dy)) scale(1.9); opacity: 0; } }
+@keyframes rocket-lift { ${lift} }
+@keyframes rocket-trail { from { opacity: 0; } }
+@keyframes rocket-column { 0% { transform: scale(.4); opacity: 0; } 12% { opacity: .85; } 100% { transform: translateX(8px) scale(2.1); opacity: 0; } }
+@keyframes rocket-glow { 0% { opacity: .6; transform: translate(-50%, -50%) scale(.6); } 12% { opacity: 1; transform: translate(-50%, -50%); } 55% { opacity: .7; } 100% { opacity: 0; } }
+@keyframes rocket-wave { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(6.5); opacity: 0; } }
+@keyframes rocket-ember { 0% { transform: none; opacity: 0; } 8% { opacity: 1; } 60% { opacity: .9; } 100% { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
+@keyframes rocket-twinkle { 0% { opacity: 0; } 35% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes rocket-burn { 50% { transform: scale(.86, .74); } }
+@keyframes hall-quake { 50% { transform: translate(1.6px, -1.2px); } }
 @keyframes rocket-board { 0%, 70% { opacity: 1; } }
 @keyframes rocket-burst { 0% { transform: scale(0); opacity: 1; } 60% { opacity: 1; } }
 `;
