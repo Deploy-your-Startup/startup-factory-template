@@ -165,6 +165,16 @@ for (const { builds, retry, first, again } of [
   });
 }
 
+test("GIVEN two build stations WHEN the second one stops and the owner resumes THEN the first one's part stays on the rocket", async (t) => {
+  const f = lineFixture(t, { playbook: moreBuilds(["shop"], "implement"), script: { build: [{ files: greeting([]) }, { cost: 100 }, { files: greeting() }] } });
+  const stopped = await approved(f, refuse);
+  assert.deepEqual(visited(stopped.html).slice(3), [["assembly base core", "base core"], ["assembly base core", "top"], ["halt base core", ""]]);
+  await succeed(f.command("resume", stopped.id));
+  const { run, html } = f.read();
+  assert.deepEqual(stations(run).slice(6), ["shop", "verify", "review", "handoff"]);
+  assert.deepEqual(visited(html).slice(6), [["assembly hull", "top"], ["assembly hull fins", "fins"], ["ready complete", "nose"], ["ready complete", ""]]);
+});
+
 for (const workflow of ["discovery", "idea-hunt"]) {
   test(`GIVEN a Discovery line called ${workflow} WHEN its run waits for a choice THEN its rocket is a concept that stays`, async (t) => {
     const f = fixture();
