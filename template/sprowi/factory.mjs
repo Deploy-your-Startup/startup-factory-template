@@ -8,8 +8,9 @@ import { compareRuns } from "./factory-comparison.mjs";
 import { configWithBudget, loadFactory, workflowKind } from "./factory-definition.mjs";
 import { renderFactoryIndex, renderFactoryReport } from "./factory-report.mjs";
 import { generateDiscoveryPreview, prepareDiscovery } from "./discovery.mjs";
-import { buildFeature, nextFeatureSettings, openBrief, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
+import { buildFeature, nextFeatureSettings, offeredInterface, openBrief, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
 import { publish, receivedBy } from "./factory-handoffs.mjs";
+import { interfaceText } from "./factory-interface.mjs";
 import { closeLine, grantResume, handOffCandidate, lineActions, resumePoint } from "./factory-line.mjs";
 import { changedSettings, changeText, chooseModel, describeSettings, fingerprint, stationTuning, tuneStation, withCurrentPrompts } from "./factory-settings.mjs";
 import { openSkills, pinSkills, resolveSkills } from "./factory-skills.mjs";
@@ -233,6 +234,18 @@ function prepareWorkshop(target) {
   return preparedWorkshops.get(target);
 }
 
+// What a hall shows before its first run. A broken interface stops the run itself.
+function offersOf(name, workflow, definition) {
+  const workshop = prepareWorkshop(name);
+  workshop.offers ??= new Map();
+  if (workshop.configured && !workshop.offers.has(workflow)) {
+    let offers;
+    try { offers = offeredInterface(name, definition); } catch { /* Reported when a run is prepared. */ }
+    workshop.offers.set(workflow, offers);
+  }
+  return workshop.offers.get(workflow);
+}
+
 // One hall per line: every Discovery workflow of the hub, and every other
 // workflow of each startup's playbook. A workflow with recorded runs keeps its
 // hall after it left the playbook.
@@ -255,7 +268,7 @@ function listRooms(factory, history) {
       label: workflow === "feature" ? name : name + " · " + workflow,
       // Two underscores: a startup's name may itself end in a workflow's name.
       slug: "startup-" + name + (workflow === "feature" ? "" : "__" + workflow),
-      workflow, target: name, definition, status: configured ? "ready" : "setup", playbook, description,
+      workflow, target: name, definition, offers: offersOf(name, workflow, definition), status: configured ? "ready" : "setup", playbook, description,
     }));
   });
   return [...discovery, ...startups];
@@ -268,7 +281,7 @@ function renderWorkshops(factory, history) {
     const definition = latest?.definition ?? prepared.definition;
     // A run records the playbook it ran; older runs show the current file, marked as such.
     const playbook = latest ? latest.playbook ?? { ...prepared.playbook, current: true } : prepared.playbook;
-    const workshop = { name: label, workflow, target, definition, status, visits: [], ...latest, playbook };
+    const workshop = { name: label, workflow, target, definition, status, visits: [], ...latest, playbook, offers: prepared.offers };
     workshop.name = label;
     const href = "workshops/" + slug + ".html";
     atomicWrite(join(runs, href), renderFactoryReport(workshop, {
@@ -411,6 +424,7 @@ const stationActions = {
     for (const name of context.run.feature.inputNames) {
       publish(context, visit, { kind: "brief", label: briefLabels[name] ?? name, path: "brief/" + name });
     }
+    if (feature.interface) publish(context, visit, { kind: "interface", label: "Startup interface", path: "startup-interface.yaml" });
     publishSkills(context, visit, skills);
     visit.scenarios = context.run.feature.scenarios;
     return { outcome: "ready" };
@@ -694,6 +708,8 @@ async function decide(id, action, ideaFile, slug) {
 function printChangedSettings(name, workflow, definition) {
   const settings = nextFeatureSettings(name, workflow, definition);
   const last = existsSync(runs) ? lastSettings(runsOf(loadHistory(), workflow, name)) : undefined;
+  const offered = offeredInterface(name, definition);
+  if (offered) console.log(workflow + " calls in " + name + ":\n" + interfaceText(offered));
   console.log("Settings of " + workflow + " " + fingerprint(settings).slice(0, 12));
   if (!last) return console.log("No earlier run to compare with.");
   const changes = changedSettings(last.settings.values, settings);

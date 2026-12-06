@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { basename, join } from "node:path";
 import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveProject, validateConfig } from "./lib.mjs";
 import { configWithBudget, loadFactoryYaml, parseFactoryYaml } from "./factory-definition.mjs";
+import { describeInterface } from "./factory-interface.mjs";
 import { readScenarios } from "./factory-scenarios.mjs";
 import { pinSkills, resolveSkills } from "./factory-skills.mjs";
 import { describeSettings, stationTuning, tuneStation } from "./factory-settings.mjs";
@@ -73,7 +74,7 @@ function readStartupInterface(project) {
     testReports[id] = action.report;
   }
   if (!Object.keys(acceptanceCommands).length) throw new Error(interfaceFile + ": add a checks.* action for sprowi.feature.");
-  return { resources, setupCommands, acceptanceCommands, testReports };
+  return { yaml, resources, setupCommands, acceptanceCommands, testReports };
 }
 
 const profilePath = (project) => "sprowi/projects/" + project.name + ".json";
@@ -201,6 +202,12 @@ export function nextFeatureSettings(name, workflow, definition) {
   });
 }
 
+// What the startup offers to a line now. Nothing for a startup without the file.
+export function offeredInterface(name, definition) {
+  const manifest = readStartupInterface(checkout(name));
+  return manifest ? describeInterface(manifest, definition) : undefined;
+}
+
 export function prepareFeature(options, directory) {
   if (!taskId.test(options.task ?? "")) throw new Error("Choose a Sprowi task with --task <task>.");
   const project = checkout(options.for ?? "");
@@ -243,6 +250,7 @@ export function prepareFeature(options, directory) {
   }
   const acceptanceTests = join(target, config.inputFiles.acceptanceTests);
   const scenarios = resolveLine(options.definition, config, project, existsSync(acceptanceTests) ? readFileSync(acceptanceTests, "utf8") : "");
+  if (manifest) writePrivate(join(directory, interfaceFile), manifest.yaml);
   const inputNames = copied.sort();
   const heading = /^# (.+)$/m.exec(readFileSync(join(target, "task.md"), "utf8"))?.[1];
   const sources = policy ? interfaceFile + " · " + policy.path : "legacy Sprowi project profile";
@@ -254,6 +262,7 @@ export function prepareFeature(options, directory) {
       workflow: options.workflow, project, manifest, config, definition: options.definition, overrides: options.overrides, review, skills,
     }),
     skills: pinSkills(skills, directory),
+    ...(manifest ? { interface: describeInterface(manifest, options.definition) } : {}),
     configDigest: digest(JSON.stringify(config)),
     scenarios,
     inputNames,

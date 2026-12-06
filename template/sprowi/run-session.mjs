@@ -292,15 +292,32 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
     config: verifierConfigPath,
   });
 
+  // What the last commands printed. The sandbox writes the file, so the host
+  // takes only a plain file and takes it once.
+  const logPath = join(output, "commands.log");
+  function takeLog() {
+    const log = existsSync(logPath) && lstatSync(logPath).isFile() ? readFileSync(logPath, "utf8") : "";
+    rmSync(logPath, { recursive: true, force: true });
+    return log;
+  }
+
+  // Returns what the setup printed. A failed setup carries it on its error.
   function runSetup(sandbox, directory) {
-    if (Object.keys(config.setupCommands).length === 0) return;
+    if (Object.keys(config.setupCommands).length === 0) return "";
     emit({ type: "setup", sandbox });
-    run("sbx", [
-      "exec", "--workdir", directory, sandbox,
-      "node", join(input, "sprowi/run-commands.mjs"),
-      "--config", verifierConfigPath,
-      "--group", "setupCommands",
-    ]);
+    takeLog();
+    try {
+      run("sbx", [
+        "exec", "--workdir", directory, sandbox,
+        "node", join(input, "sprowi/run-commands.mjs"),
+        "--config", verifierConfigPath,
+        "--group", "setupCommands",
+        "--log", logPath,
+      ]);
+    } catch (error) {
+      throw Object.assign(error, { log: takeLog() });
+    }
+    return takeLog();
   }
 
   function emit(event) {
@@ -323,8 +340,9 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
   }
 
   function setupVerifier() {
-    runSetup(verifierSandbox, verifiedWorkspace);
+    const log = runSetup(verifierSandbox, verifiedWorkspace);
     verifier.ready = true;
+    return log;
   }
 
   function createAgent(engine) {
@@ -335,21 +353,23 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
   }
 
   function setupAgent() {
-    runSetup(agentSandbox, workspace);
+    const log = runSetup(agentSandbox, workspace);
     agent.ready = true;
+    return log;
   }
 
   // One agent sandbox at a time: a station on another engine gets a new one, so
   // nothing the previous engine left running can touch the next one's work.
+  // Returns the setup's output, or null when the sandbox was ready.
   function prepareAgent(engine) {
     if (agent && agent.engine !== engine.name) removeAgent();
     if (!agent) createAgent(engine);
-    if (!agent.ready) setupAgent();
+    return agent.ready ? null : setupAgent();
   }
 
   function prepareVerifier() {
     if (!verifier) createVerifier();
-    if (!verifier.ready) setupVerifier();
+    return verifier.ready ? null : setupVerifier();
   }
 
   // --- the steps ------------------------------------------------------------
@@ -444,7 +464,8 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
     for (const check of checks) {
       const started = performance.now();
       onCheck({ check, phase: "started" });
-      const finish = (outcome) => onCheck({ check, phase: "finished", outcome, durationMs: Math.round(performance.now() - started) });
+      const finish = (outcome) => onCheck({ check, phase: "finished", outcome, durationMs: Math.round(performance.now() - started), log: takeLog() });
+      takeLog();
       const stale = reports[check] && verifierFile(reports[check]);
       if (stale) rmSync(stale, { recursive: true, force: true });
       const reportPath = join(output, "acceptance.json");
@@ -458,6 +479,7 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
           "--group", "acceptanceCommands",
           "--only", check,
           "--report", reportPath,
+          "--log", logPath,
         ],
         { allowFailure: true },
       );
@@ -523,6 +545,7 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
 
   return {
     project, output, usages, reviewEnabled, emit,
+    sandboxFolders: [workspace, input],
     createVerifier, setupVerifier, prepareVerifier,
     createAgent, setupAgent, prepareAgent, removeAgent,
     capturePatch, placeCandidate, snapshot, changesBetween, implement, verify,

@@ -111,7 +111,7 @@ test("GIVEN a startup with a line of its own name WHEN it runs, stops and resume
   assert.match(section(runs(f, "workshops/startup-demo.html"), "comparison"), /1 1 task 1 of 1 1 of 1/);
   assert.match(runs(f, "index.html"), /demo · bugfix/);
   const check = await succeed(f.command("check", "--for", "demo"));
-  assert.match(check.stdout, /Settings of feature [a-f0-9]{12}\nUnchanged since the last run\.\nSettings of bugfix [a-f0-9]{12}\nUnchanged/);
+  assert.match(check.stdout, /Settings of feature [a-f0-9]{12}\nUnchanged since the last run\.[\s\S]*Settings of bugfix [a-f0-9]{12}\nUnchanged/);
 
   await refuse(run("chores"), /demo has no workflow chores\. Available: discovery, feature, bugfix/);
   assert.equal(existsSync(join(f.factory, "sprowi/runs/_factory/workshops/startup-demo__chores.html")), false);

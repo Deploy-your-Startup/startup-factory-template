@@ -1,6 +1,9 @@
 # The Factory hall
 
-Open the Factory overview and leave it open to follow your startup workshops.
+[Factory concepts](factory-concepts.md) defines the words used here and the three
+core parts: the line, the startup interface and observability.
+
+Open the Factory overview and leave it open to follow your startups.
 Enter Discovery or a startup's hall to see its line, visits and handoffs.
 
 ```bash
@@ -44,7 +47,7 @@ shows it all again. With reduced motion set in your system, the hall shows each
 state without movement.
 
 Select a station visit to see its evidence: prompt, findings, checks with their
-duration, the output of a failed check, the tests behind each scenario, the
+duration and output, what the model did, the tests behind each scenario, the
 patch, and the tokens and cost. The top of the report shows the run's total and
 the command that continues it.
 

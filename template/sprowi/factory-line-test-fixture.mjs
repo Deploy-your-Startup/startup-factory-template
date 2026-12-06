@@ -54,6 +54,7 @@ for (const [path, content] of Object.entries(step.files ?? {})) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
 }
+for (const event of step.events ?? []) console.log(JSON.stringify(event));
 if (step.gitConfig) execFileSync("git", ["config", ...step.gitConfig]);
 if (mode !== "build" && !step.silent) {
   const path = /write your verdict as JSON to (.+)\\nand nothing/.exec(prompt)[1];

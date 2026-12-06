@@ -4,8 +4,9 @@
 // outside everything a sandbox can write.
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readActivity } from "./factory-activity.mjs";
 import { feedbackDocument, problemSignature, problemSummary } from "./feedback.mjs";
 import { openBrief } from "./factory-feature.mjs";
 import { publish, publishJson, visitName } from "./factory-handoffs.mjs";
@@ -61,12 +62,52 @@ function saveCandidate(context, visit, patch, changes) {
   visit.candidate = run.work.candidate;
 }
 
+// Keeps what happened inside a station, outside everything a sandbox can write.
+function keepLog({ directory }, visit, name, text) {
+  if (!text?.trim()) return {};
+  mkdirSync(join(directory, "logs"), { recursive: true, mode: 0o700 });
+  const path = "logs/" + visitName(visit) + "-" + name + ".log";
+  writeFileSync(join(directory, path), text, { mode: 0o600 });
+  return { log: path };
+}
+
+// A station that needs a fresh sandbox shows what preparing it took.
+function prepareSandbox(context, visit, label, prepare) {
+  const step = { label, status: "running" };
+  const started = performance.now();
+  visit.setup = [step];
+  context.checkpoint();
+  const finish = (status, log) => Object.assign(step, { status, duration: seconds(performance.now() - started) }, keepLog(context, visit, "setup", log));
+  try {
+    const log = prepare();
+    if (log === null) delete visit.setup;
+    else finish("passed", log);
+  } catch (error) {
+    finish("failed", error.log);
+    throw error;
+  }
+}
+
+// The call's folder is writable for the sandbox, so its events count only as a
+// plain file that really lies in this run.
+function recordActivity(context, visit, folder) {
+  const { directory, run, line } = context;
+  const path = join(directory, folder, "events.ndjson");
+  if (!existsSync(path) || !lstatSync(path).isFile() || realpathSync(path) !== join(realpathSync(directory), folder, "events.ndjson")) return;
+  const activity = readActivity(visit.machine.engine, readFileSync(path, "utf8"), {
+    folders: line.session.sandboxFolders, skills: run.definition.stations[visit.station].skills,
+  });
+  if (activity) visit.activity = { ...activity, ...keepLog(context, visit, "activity", activity.log) };
+}
+
 // The call's own folder keeps its prompt, the engine's events and its usage.
-function recordCall({ directory }, visit, result) {
+function recordCall(context, visit, result) {
+  const { directory } = context;
   if (result.usage) visit.usage = result.usage;
   // Without a usage field there was no budget left and no call.
   else if (result.usage === undefined) delete visit.call;
   const folder = "implementation/" + visitName(visit);
+  recordActivity(context, visit, folder);
   visit.artifacts = [["Verdict", "review.json"], ["Prompt", "prompt.md"], ["Engine events", "events.ndjson"], ["Usage", "usage.json"]]
     .flatMap(([label, name]) => {
       const local = join(directory, folder, name);
@@ -81,7 +122,7 @@ function startModel(context, visit) {
   visit.machine = machine;
   visit.maxRounds = context.run.work.maxRounds;
   context.checkpoint();
-  session.prepareAgent(engine);
+  prepareSandbox(context, visit, "Prepare agent sandbox", () => session.prepareAgent(engine));
   return { session, engine };
 }
 
@@ -181,16 +222,14 @@ export const lineActions = {
     };
     const policyErrors = validatePatch(config, patch).errors;
     if (policyErrors.length) return reject({ patchErrors: policyErrors });
-    visit.checks = [{ label: "Prepare verification sandbox", status: "running" }];
-    context.checkpoint();
-    session.prepareVerifier();
+    prepareSandbox(context, visit, "Prepare verification sandbox", () => session.prepareVerifier());
     visit.checks = [];
     const checks = run.definition.stations[visit.station].checks;
     const { failure, tests } = session.verify(patch, {
       checks,
-      onCheck({ check, phase, outcome, durationMs }) {
+      onCheck({ check, phase, outcome, durationMs, log }) {
         if (phase === "started") visit.checks.push({ label: check, status: "running", detail: config.acceptanceCommands[check].join(" ") });
-        else Object.assign(visit.checks.at(-1), { status: outcome, duration: seconds(durationMs) });
+        else Object.assign(visit.checks.at(-1), { status: outcome, duration: seconds(durationMs) }, keepLog(context, visit, check, log));
         context.checkpoint();
       },
     });
