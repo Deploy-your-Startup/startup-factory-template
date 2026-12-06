@@ -70,7 +70,7 @@ export const rocketStyle = `
 .pallet .part-base { --from: translateY(10px); } .pallet .part-core { --from: translate(18px, -10px); } .pallet .part-top { --from: translate(-18px, -10px); }
 .pallet .part-fins { --from: translateY(12px) scaleX(1.7); } .pallet .part-nose { --from: translateY(-20px); }
 ${rocketParts.map(part => `.pallet:not([data-parts~='${part}']) .part-${part}`).join(', ')} { opacity: 0; transform: var(--from); }
-${rocketParts.map(part => `.pallet[data-working='true'][data-adds~='${part}'] .part-${part}`).join(', ')} { opacity: .55; transform: none; animation: part-fit 1s cubic-bezier(.3,1.2,.5,1) infinite alternate; }
+${rocketParts.map(part => `.pallet[data-working='true'][data-adds~='${part}'] .part-${part}`).join(', ')} { opacity: .45; transform: none; animation: part-fit 1s cubic-bezier(.3,1.2,.5,1) infinite alternate; }
 .pallet[data-parts~='base'] .holo { opacity: .5; } .pallet[data-parts~='nose'] .holo { opacity: 0; }
 .pallet[data-workpiece='concept'] :is(.white, .red) { fill: #9fbddb; } .pallet[data-workpiece='concept'] .shell { opacity: .8; }
 .pallet[data-workpiece='halt'] .rocket { filter: grayscale(1) brightness(.7); transform: rotate(9deg); transform-box: fill-box; transform-origin: 50% 100%; }
@@ -129,7 +129,7 @@ ${Object.keys(tools).map(shows).join(', ')} { display: inline; }
 @keyframes tool-probe { 0% { fill: #64dba0; } 60%, 100% { fill: #3f444a; } }
 @keyframes tool-lens { 0%, 100% { transform: translate(-12px, -104px); } 25% { transform: translate(14px, -86px); } 50% { transform: translate(-10px, -56px); } 75% { transform: translate(12px, -30px); } }
 @keyframes tool-turn { from { transform: rotate(-16deg); } to { transform: rotate(14deg); } }
-@keyframes part-fit { from { opacity: .15; transform: var(--from); } to { opacity: .8; transform: none; } }
+@keyframes part-fit { from { opacity: .15; transform: var(--from); } to { opacity: .55; transform: none; } }
 @keyframes rocket-jolt { 20% { transform: translateX(-7px) rotate(-4deg); } 45% { transform: translateX(6px) rotate(3deg); } 70% { transform: translateX(-3px) rotate(-1deg); } }
 @keyframes rocket-rumble { 50% { transform: translate(1.6px, -1px); } }
 @keyframes rocket-vent { from { transform: translate(0, -2px) scale(.4); opacity: 0; } 25% { opacity: .8; } to { transform: translate(var(--dx), var(--dy)) scale(1.5); opacity: 0; } }
