@@ -74,6 +74,67 @@ A station is only tunable when its report answers these questions:
 | What did it hand on, and to whom? | **Output** and the difference to the previous patch |
 | What did it cost? | time, tokens and cost of the visit |
 
+## What a startup can offer
+
+| Offer | Where | What the line does with it |
+|---|---|---|
+| `setup.*` | `actions` in `startup-interface.yaml` | runs it once in every new sandbox, for example `mise install` |
+| `checks.*` | `actions` | runs it on a clean copy with the patch; exit code 0 passes |
+| `checks.*` with `report` | `actions` | also reads the JUnit file as proof for the scenarios |
+| `testing.review-policy` | `resources`, required | adds the document to the plan review and the review |
+| `product.context` | `resources`, optional | adds the document to the brief of every model station |
+| skills | `skills/<name>/SKILL.md` | gives them to the stations that name them |
+| `AGENTS.md` and the documents it links | repository root | models are told to read and follow it |
+| its own line | `factory.yaml` | uses it instead of the hub's line |
+
+Use `mise` tasks as commands where the startup has them. They bring the pinned
+tools and environment of the project, and people, CI and the line then run the
+same thing:
+
+```yaml
+actions:
+  setup.tools: { argv: [mise, install] }
+  checks.backend-lint: { argv: [mise, run, "backend:lint"] }
+  checks.backend-test: { argv: [mise, run, "backend:test"] }
+  checks.e2e: { argv: [mise, run, "e2e:test"] }
+```
+
+Any other command works too. Not available: actions that deploy, start a service
+for other stations or create files for them. Other resource IDs are accepted, but
+no station reads them.
+
+## Tell a review what to do
+
+A review is work of the line, so it is described at the station. The startup only
+adds knowledge. The reviewer reads, in this order:
+
+1. the Factory's fixed task: judge the patch, change nothing, return a verdict
+2. the review instructions: `review.md` of the task, else
+   `sprowi/projects/<startup>.review.md`, else `sprowi/review.default.md` in the hub
+3. the startup's `testing.review-policy`
+4. `instructions` and `skills` of this station
+5. the brief, its scenarios and the tests that ran for them
+
+The default instructions also send it to the startup's `AGENTS.md`. A line can
+have several reviews, each with its own focus:
+
+```yaml
+security:
+  uses: sprowi.review
+  label: Review the security
+  crew: ai
+  instructions: |
+    Look only for missing permission checks, leaked data and unsafe input.
+  skills: [threat-model]
+  on:
+    passed: { to: handoff, artifact: Reviewed patch }
+    findings: { to: rework, artifact: Security findings }
+    failed: { to: stop, artifact: Review failure }
+```
+
+A rule a program can decide belongs in a check, not in a review: a check is
+repeatable and uses no model budget.
+
 ## Call your own script
 
 A line does not name scripts directly. Put the script into the startup, give it a
