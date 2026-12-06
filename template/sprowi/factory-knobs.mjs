@@ -45,7 +45,8 @@ function card({ label, value, path, drawing, muted = false }, html) {
 }
 
 // station: its factory.yaml entry; machine: what a visit recorded it ran with.
-export function renderKnobs(station, { html, workflow, definition, machine }) {
+// maxRounds: the limit a visit ran with, which a resumed run raises.
+export function renderKnobs(station, { html, workflow, definition, machine, maxRounds = definition?.maxRounds }) {
   if (!modelStations.has(station?.uses)) return '';
   const base = `workflows.${workflow}`;
   const at = `${base}.stations.${station.id}`;
@@ -60,8 +61,8 @@ export function renderKnobs(station, { html, workflow, definition, machine }) {
     ...Object.entries(definition?.budget?.[engine] ?? {}).map(([key, value]) => ({
       label: budgetKnobs[key].label, value: budgetKnobs[key].value(value), path: `${base}.budget.${engine}.${key}`, drawing: art.gauge(),
     })),
-    { label: 'Rounds max.', value: `${definition?.maxRounds} ${definition?.maxRounds === 1 ? 'round' : 'rounds'}`, path: `${base}.maxRounds`,
-      drawing: art.counter(definition?.maxRounds ?? 0) },
+    { label: 'Rounds max.', value: `${maxRounds} ${maxRounds === 1 ? 'round' : 'rounds'}`,
+      path: maxRounds === definition?.maxRounds ? `${base}.maxRounds` : 'raised by factory resume', drawing: art.counter(maxRounds ?? 0) },
   ];
   const note = machine ? sources[machine.source] ?? '' : station.engine || station.model ? sources['factory.yaml'] : sources['Sprowi config'];
   return `<details class="knobs" open><summary>${machine ? 'Ran with' : 'Settings'}</summary>

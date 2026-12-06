@@ -81,6 +81,10 @@ test("GIVEN Discovery auto-publishes WHEN the Factory runs it THEN ranked propos
   assert.equal(run.status, "waiting");
   assert.deepEqual(run.visits.map(({ station }) => station), ["research", "proposals", "selection"]);
   assert.equal(run.visits.at(-1).status, "waiting");
+  assert.ok(run.visits[1].usage.calls >= 1, "Discovery records its model calls.");
+  assert.match(html, /class="run-usage">\d+ model calls? · [\d,]+ tokens/);
+  assert.ok(run.visits[1].inputs.length && run.visits[1].inputs.every(({ from }) => from === 1), "The ideas name the research they used.");
+  assert.ok(run.visits[2].inputs.length && run.visits[2].inputs.every(({ from }) => from === 2));
   assert.match(html, /<h2\b[^>]*>Factory hall<\/h2>/);
   assert.match(html, /Choose an idea to continue/);
   assert.doesNotMatch(html, /<(?:div|g) class="sprowi[^"]*"/, "The Discovery hall leaves the floor clear.");
@@ -385,6 +389,9 @@ test("GIVEN a committed startup factory and interface WHEN the owner approves TH
   assert.deepEqual(completed.run.visits[2].machine, { engine: "claude", model: "claude-opus-5-5", source: "factory.yaml" });
   const calls = modelCalls(f);
   assert.ok(calls.length > 0 && calls.every(({ model, maxCostUsd }) => model === "claude-opus-5-5" && maxCostUsd === 1.5), JSON.stringify(calls));
+  assert.equal(completed.run.visits[2].usage.calls, calls.length);
+  assert.ok(completed.html.includes(`class="run-usage">${calls.length} model calls`));
+  assert.ok(completed.run.visits[3].inputs.length && completed.run.visits[3].inputs.every(({ from }) => from === 3));
   assert.match(completed.html, /Ran with/);
   assert.match(completed.html, /workflows\.<wbr>feature\.<wbr>stations\.<wbr>build\.<wbr>model/);
   assert.deepEqual(completed.run.visits.map(({ station }) => station), ["prepare", "approve", "build", "handoff"]);

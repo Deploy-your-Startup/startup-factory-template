@@ -41,6 +41,17 @@ duration, the output of a failed check, the tests behind each scenario, the
 patch, and the tokens and cost. The top of the report shows the run's total and
 the command that continues it.
 
+**Input** and **Output** list the files a visit received and passed on. Each
+input links to the visit that made it, each output to the visits that used it.
+The short code is the start of the file's SHA-256, so you can see that two
+stations worked with the same file. From the second patch on, a build also shows
+what it changed since the previous one.
+
+**Time and usage** shows where the run spent its time, tokens and money, by
+station and by round. Waiting for you is counted apart from working. A model call
+that was stopped, or an engine that reports no cost, makes the figure "at least"
+or "unknown", never zero.
+
 ## Run a feature
 
 Create a Sprowi task with a brief and acceptance scenarios. The Factory resolves

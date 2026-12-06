@@ -8,6 +8,7 @@ import { loadFactory } from "./factory-definition.mjs";
 import { renderFactoryIndex, renderFactoryReport } from "./factory-report.mjs";
 import { generateDiscoveryPreview, prepareDiscovery } from "./discovery.mjs";
 import { buildFeature, openBrief, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
+import { publish, receivedBy } from "./factory-handoffs.mjs";
 import { chooseModel, closeLine, grantResume, handOffCandidate, lineActions, resumePoint } from "./factory-line.mjs";
 import { selectIdea } from "./experiment.mjs";
 
@@ -92,13 +93,14 @@ function recoverInterrupted(run) {
   return true;
 }
 
-function markInterrupted(run, detail) {
+// A runner that was killed leaves no end time. Its last sign of life is all we know.
+function markInterrupted(run, detail, finishedAt) {
   run.status = "interrupted";
-  run.finishedAt = now();
+  run.finishedAt = finishedAt ?? run.updatedAt ?? now();
   const visit = run.visits.at(-1);
   if (visit?.status !== "running") return;
   visit.status = "interrupted";
-  visit.finishedAt = run.finishedAt;
+  if (finishedAt) visit.finishedAt = finishedAt;
   visit.detail = detail;
   for (const check of visit.checks ?? []) if (check.status === "running") check.status = "interrupted";
 }
@@ -130,6 +132,7 @@ function nextCommand(run) {
 }
 
 function saveRun(run, directory) {
+  if (run.status === "running") run.updatedAt = now();
   run.next = nextCommand(run);
   if (!run.next) delete run.next;
   atomicWrite(join(directory, "run.json"), JSON.stringify(run, null, 2) + "\n");
@@ -266,6 +269,17 @@ function modelStation(definition, uses) {
   return Object.values(definition.stations).find((station) => station.uses === uses) ?? {};
 }
 
+const briefLabels = {
+  "task.md": "Brief", "acceptance-tests.md": "Scenarios", "loop.md": "Guidance and product context",
+  "review.md": "Review instructions", "plan-review.md": "Plan review instructions",
+};
+
+// Stations that loop on their own leave one sum over all their model calls.
+function recordUsage({ directory }, visit, path) {
+  const local = join(directory, path);
+  if (existsSync(local) && lstatSync(local).isFile()) visit.usage = readJson(local);
+}
+
 const stationActions = {
   ...lineActions,
 
@@ -273,7 +287,7 @@ const stationActions = {
     const { engine } = chooseModel(context.options, modelStation(context.run.definition, "sprowi.discovery"));
     context.research = await prepareDiscovery({ ...context.options, engine });
     atomicWrite(join(context.directory, "research.json"), JSON.stringify(context.research.report, null, 2) + "\n");
-    visit.artifacts = [file("Research sources", "research.json")];
+    publish(context, visit, { kind: "research", label: "Research sources", path: "research.json" });
     return { outcome: "ready" };
   },
 
@@ -282,6 +296,7 @@ const stationActions = {
     const { model, source } = chooseModel(context.options, station);
     const { engine } = context.research;
     visit.machine = { engine: engine.name, model: model ?? engine.model, source };
+    visit.call = visit.station;
     checkpoint(context);
     const result = await generateDiscoveryPreview({
       options: { ...context.options, model, budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
@@ -292,10 +307,9 @@ const stationActions = {
     context.run.ideas = result.ideas.map((idea) => ({
       ...idea, digest: sha256(readFileSync(join(context.directory, idea.path))),
     }));
-    visit.artifacts = [
-      file("Shortlist and review", result.artifacts.summary),
-      ...result.ideas.map((idea) => file(idea.title, idea.path)),
-    ];
+    recordUsage(context, visit, result.artifacts.usage);
+    publish(context, visit, { kind: "ideas", label: "Shortlist and review", path: result.artifacts.summary });
+    for (const idea of result.ideas) publish(context, visit, { kind: "ideas", label: idea.title, path: idea.path });
     if (!result.review) visit.detail = "The checks passed. The review provided no verdict.";
     else if (result.findings?.length) visit.detail = result.findings.length + " review findings. See the shortlist.";
     return { outcome: "ready" };
@@ -314,8 +328,9 @@ const stationActions = {
     context.run.overrides = { engine: context.options.engine, model: context.options.model };
     context.run.title = context.run.feature.title;
     visit.detail = context.run.feature.provenance;
-    visit.artifacts = [file("Brief", "brief/task.md")];
-    if (existsSync(join(context.directory, "brief/acceptance-tests.md"))) visit.artifacts.push(file("Scenarios", "brief/acceptance-tests.md"));
+    for (const name of context.run.feature.inputNames) {
+      publish(context, visit, { kind: "brief", label: briefLabels[name] ?? name, path: "brief/" + name });
+    }
     visit.scenarios = context.run.feature.scenarios;
     return { outcome: "ready" };
   },
@@ -323,7 +338,6 @@ const stationActions = {
   "factory.approval"({ run }, visit) {
     const open = run.visits.at(-2)?.findings ?? [];
     visit.findings = open;
-    visit.artifacts = run.visits.find((item) => item.artifacts?.some(({ path }) => path === "brief/task.md"))?.artifacts;
     return {
       state: "waiting",
       detail: open.length
@@ -334,6 +348,7 @@ const stationActions = {
 
   async "sprowi.feature"(context, visit) {
     visit.machine = context.run.feature.machine;
+    visit.call = visit.station;
     const result = await buildFeature(context.run.feature, context.directory, {
       rounds: context.run.definition.maxRounds,
       budget: context.run.definition.budget,
@@ -341,12 +356,17 @@ const stationActions = {
     });
     visit.detail = result.detail;
     visit.artifacts = result.artifacts;
+    recordUsage(context, visit, "implementation/usage.json");
+    if (result.passed) publish(context, visit, { kind: "patch", label: "Verified patch", path: "implementation/result.patch" });
     return { outcome: result.passed ? "passed" : "failed" };
   },
 
   "factory.handoff"(context, visit) {
-    if (context.run.work?.candidate) visit.artifacts = handOffCandidate(context);
-    else visit.artifacts = [file("Verified patch", "implementation/result.patch"), file("Result", "implementation/result.json")];
+    if (context.run.work?.candidate) handOffCandidate(context, visit);
+    else {
+      publish(context, visit, { kind: "result", label: "Verified patch", path: "implementation/result.patch" });
+      publish(context, visit, { kind: "result", label: "Result", path: "implementation/result.json" });
+    }
     return { state: "passed", detail: "The checked change is ready as a local patch." };
   },
 
@@ -384,6 +404,7 @@ async function execute(context, stationId, incoming) {
   while (stationId) {
     const station = run.definition.stations[stationId];
     const visit = { id: run.visits.length + 1, station: stationId, startedAt: now(), status: "running", input: incoming };
+    visit.inputs = receivedBy(station.uses, run.visits);
     run.visits.push(visit);
     checkpoint(context);
     let result;
@@ -398,12 +419,13 @@ async function execute(context, stationId, incoming) {
           const local = join(context.directory, path);
           return existsSync(local) && lstatSync(local).isFile() ? [file("Sprowi " + name, path)] : [];
         });
+        recordUsage(context, visit, evidence + "/usage.json");
       }
       result = { outcome: "failed", state: "failed", detail: error.message, broken: true };
     }
     await settled();
     if (context.interrupted && station.on) {
-      markInterrupted(run, "You stopped the line here.");
+      markInterrupted(run, "You stopped the line here.", now());
       checkpoint(context);
       throw new Error("Stopped at " + station.label + "." + (run.next ? " Continue with: " + run.next.command : ""));
     }
@@ -561,6 +583,8 @@ async function decide(id, action, ideaFile, slug) {
     }
     const edge = station.on.approved;
     visit.status = "passed";
+    // The approval adds no file. It passes on the brief the owner saw.
+    visit.outputs = visit.inputs?.filter(({ kind }) => kind === "brief");
     visit.output = edge.artifact;
     visit.finishedAt = now();
     run.status = "running";
