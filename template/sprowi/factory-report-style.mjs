@@ -1,3 +1,5 @@
+import { rocketStyle } from './factory-rocket.mjs';
+
 export const factoryReportStyle = `
 :root {
   color-scheme: dark;
@@ -209,30 +211,25 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .hall-svg .sign .big { font: 800 15px var(--mono); letter-spacing: .16em; fill: #202124; }
 .hall-svg .sign .small { font: 500 8.5px var(--mono); letter-spacing: .1em; fill: #5b6068; }
 .hall-svg .chain { stroke: #65676b; stroke-width: 1; }
-.pallet { position: absolute; z-index: 4; left: var(--x); top: var(--y); width: var(--w); aspect-ratio: 92 / 168; transform: translate(-50%, -89.3%); pointer-events: none; transition: left 620ms cubic-bezier(.22,.74,.24,1), top 620ms cubic-bezier(.22,.74,.24,1); }
-.pallet-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.pallet .sled-t { fill: #a3aab3; } .pallet .sled-s { fill: #696f78; }
-.pallet .holo { fill: #7c98b955; stroke: #c0d7ef; stroke-width: 1.1; stroke-dasharray: 2.5 2; }
-.pallet .white { fill: #f5f0e9; } .pallet .red { fill: #d94843; } .pallet .darkp { fill: #2a2d31; } .pallet .glass { fill: #2a3c55; stroke: #9faab7; stroke-width: 1.4; }
-.pallet .flame { fill: #ffa871; transform-box: fill-box; transform-origin: 50% 0; animation: hall-flicker .09s steps(2) infinite; }
-.pallet .trail { stroke: #dfe4ea; stroke-width: 10; stroke-linecap: round; stroke-dasharray: 2 16; opacity: 0; }
-.pallet .rocket { transition: transform 360ms ease, filter 240ms ease; }
-.pallet:not([data-flight='true']) :is(.flame, .trail) { display: none; }
-.pallet[data-workpiece='plan'] :is(.hull, .fins) { display: none; }
-.pallet[data-workpiece='assembly'] .fins { display: none; }
-.pallet[data-workpiece='assembly'] .holo, .pallet[data-workpiece='ready'] .holo, .pallet[data-workpiece='halt'] .holo { opacity: .25; }
-.pallet[data-workpiece='concept'] :is(.white, .red) { fill: #9fbddb; } .pallet[data-workpiece='concept'] :is(.hull, .fins) { opacity: .78; }
-.pallet[data-workpiece='halt'] .rocket { filter: grayscale(1) brightness(.7); transform: rotate(9deg); transform-box: fill-box; transform-origin: 50% 100%; }
-.pallet[data-flight='true'] .rocket { transform: translateY(-210px); animation: hall-lift 2.8s cubic-bezier(.55,0,.8,.4) both; }
-.pallet[data-flight='true'] .trail { opacity: .35; animation: hall-trail 2.8s cubic-bezier(.55,0,.8,.4) both; }
-@keyframes hall-steam { 0% { transform: translate(0,0) scale(.4); opacity: 0; } 12% { opacity: .4; } 100% { transform: translate(18px,-64px) scale(2.5); opacity: 0; } }
+/* A working station: its lamp already blinks, its symbol and crew move with the tool at the rocket. */
+.hall-station[data-working='true'] .paint { animation: hall-pulse 1.1s ease-in-out infinite; }
+.hall-station[data-working='true'] .hands { animation: hall-bob .5s ease-in-out infinite alternate; }
+/* The hall opens: blocks rise one after the other while the file lights up beside them. */
+.hall-stage[data-opening='rise'] .hall-station { animation: hall-rise .8s cubic-bezier(.2,.9,.25,1.15) calc(var(--n) * var(--gap)) both; }
+.hall-stage[data-opening='rise'] .yaml-station { animation: hall-read 1.3s ease-out calc(var(--n) * var(--gap)) both; }
+.hall-stage[data-opening='rise'] .hall-svg .path { animation: hall-fade .8s calc(var(--count) * var(--gap)) both; }
+.hall-stage[data-opening='rise'] .pallet { animation: hall-fade .5s calc(var(--count) * var(--gap) + .3s) both; }
+${rocketStyle}@keyframes hall-steam { 0% { transform: translate(0,0) scale(.4); opacity: 0; } 12% { opacity: .4; } 100% { transform: translate(18px,-64px) scale(2.5); opacity: 0; } }
 @keyframes hall-flow { to { stroke-dashoffset: -18; } }
 @keyframes hall-blink { 50% { opacity: .35; } }
 @keyframes hall-breathe { 50% { opacity: .12; } }
 @keyframes hall-sway { 0%,100% { transform: rotate(-1.4deg); } 50% { transform: rotate(1.4deg); } }
 @keyframes hall-flicker { 50% { transform: scaleY(.65); } }
-@keyframes hall-lift { 0%,18% { transform: translateY(0); } 100% { transform: translateY(-210px); } }
-@keyframes hall-trail { 0%,18% { opacity: 0; } 100% { opacity: .35; } }
+@keyframes hall-pulse { 50% { stroke: #64dba0; stroke-width: 2.3; } }
+@keyframes hall-bob { to { transform: translateY(-3px); } }
+@keyframes hall-rise { from { opacity: 0; transform: translateY(46px); } }
+@keyframes hall-read { 0%, 35% { background: #64dba033; } }
+@keyframes hall-fade { from { opacity: 0; } }
 .empty { padding: 10px 16px; color: var(--muted); font-size: .81rem; }
 .inspector, .history { margin-top: 23px; }
 .timeline { padding: 11px 22px 18px; border-top: 1px solid #2b2d30; }
