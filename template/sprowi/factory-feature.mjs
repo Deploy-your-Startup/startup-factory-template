@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveEngine, resolveProject, validateConfig } from "./lib.mjs";
-import { configWithBudget } from "./factory-definition.mjs";
-import { loadFactoryYaml, parseFactoryYaml } from "./factory-definition.mjs";
+import { configWithBudget, loadFactoryYaml, parseFactoryYaml } from "./factory-definition.mjs";
+import { readScenarios } from "./factory-scenarios.mjs";
 
 const interfaceFile = "startup-interface.yaml";
 const projectId = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -52,6 +52,7 @@ function readStartupInterface(project) {
 
   const setupCommands = {};
   const acceptanceCommands = {};
+  const testReports = {};
   for (const [id, action] of Object.entries(definition.actions ?? {})) {
     if (!identifiers.test(id) || !Array.isArray(action?.argv) || !action.argv.length ||
       action.argv.some((argument) => typeof argument !== "string" || !argument.trim() || argument.includes("\0"))) {
@@ -59,9 +60,18 @@ function readStartupInterface(project) {
     }
     const commands = id.startsWith("setup.") ? setupCommands : acceptanceCommands;
     commands[id] = action.argv;
+    if (action.report === undefined) continue;
+    if (!id.startsWith("checks.") || typeof action.report !== "string" || !isSafeRepositoryPath(action.report) ||
+      !/^[a-zA-Z0-9_.-][a-zA-Z0-9_./-]*\.xml$/.test(action.report) || action.report.split("/").some((part) => ["", ".", ".git"].includes(part))) {
+      throw new Error(interfaceFile + ": " + id + ".report must be the repository-relative .xml file the check writes.");
+    }
+    if (readBlob(project, action.report, false) !== null) {
+      throw new Error(interfaceFile + ": " + id + " writes " + action.report + " while it runs. Remove it from Git and ignore it.");
+    }
+    testReports[id] = action.report;
   }
   if (!Object.keys(acceptanceCommands).length) throw new Error(interfaceFile + ": add a checks.* action for sprowi.feature.");
-  return { resources, setupCommands, acceptanceCommands };
+  return { resources, setupCommands, acceptanceCommands, testReports };
 }
 
 function configuration(project, manifest, budget) {
@@ -74,12 +84,13 @@ function configuration(project, manifest, budget) {
   if (manifest) {
     config.setupCommands = manifest.setupCommands;
     config.acceptanceCommands = manifest.acceptanceCommands;
+    config.testReports = manifest.testReports;
   }
   config.protectedPaths = [...new Set([...defaults.protectedPaths, ...config.protectedPaths, interfaceFile, "factory.yaml"])];
   const errors = validateConfig(config);
   if (errors.length) throw new Error(errors.join("\n"));
   const inputNames = Object.values(config.inputFiles);
-  if (config.inputFiles.task !== "task.md" || new Set(inputNames).size !== inputNames.length || inputNames.includes("review.md") || inputNames.some((name) =>
+  if (config.inputFiles.task !== "task.md" || new Set(inputNames).size !== inputNames.length || inputNames.includes("review.md") || inputNames.includes("plan-review.md") || inputNames.some((name) =>
     typeof name !== "string" || !isSafeRepositoryPath(name) || basename(name) !== name || !name.endsWith(".md"))) {
     throw new Error("Factory feature runs need task.md and flat Markdown input files.");
   }
@@ -110,6 +121,29 @@ function writePrivate(path, content) {
 function briefDigest(directory, filenames) {
   const files = filenames.map((name) => [name, digest(readFileSync(join(directory, name)))]);
   return digest(JSON.stringify(files));
+}
+
+// A line with its own verify stations must run every check the startup offers,
+// and prove every scenario of the brief with a test from a JUnit report.
+function resolveLine(definition, config, project, acceptanceTests) {
+  const stations = Object.entries(definition?.stations ?? {}).filter(([, station]) => station.uses === "sprowi.verify");
+  if (!stations.length) return [];
+  const offered = Object.keys(config.acceptanceCommands);
+  const used = new Set();
+  for (const [id, station] of stations) {
+    for (const check of station.checks ?? offered) {
+      if (!offered.includes(check)) throw new Error("stations." + id + ".checks: " + project.name + " offers no " + check + ". Available: " + offered.join(", ") + ".");
+      used.add(check);
+    }
+  }
+  const unused = offered.filter((check) => !used.has(check));
+  if (unused.length) throw new Error("No verify station runs " + unused.join(", ") + ". Add it to a station's checks in factory.yaml.");
+  const scenarios = readScenarios(acceptanceTests);
+  if (scenarios.length && !Object.keys(config.testReports ?? {}).length) {
+    throw new Error("The brief has scenarios, but no check of " + project.name + " reports its tests. Name the JUnit file a check writes in " +
+      interfaceFile + ", for example:\n  checks.test:\n    argv: [mise, run, test]\n    report: reports/junit.xml");
+  }
+  return scenarios;
 }
 
 export function prepareFeature(options, directory) {
@@ -152,6 +186,12 @@ export function prepareFeature(options, directory) {
     writePrivate(join(target, "review.md"), reviewText + policyText);
     copied.push("review.md");
   }
+  if (Object.values(options.definition?.stations ?? {}).some((station) => station.uses === "sprowi.plan-review")) {
+    writePrivate(join(target, "plan-review.md"), readFileSync(join(hubRoot, "sprowi/plan-review.default.md"), "utf8") + policyText);
+    copied.push("plan-review.md");
+  }
+  const acceptanceTests = join(target, config.inputFiles.acceptanceTests);
+  const scenarios = resolveLine(options.definition, config, project, existsSync(acceptanceTests) ? readFileSync(acceptanceTests, "utf8") : "");
   const inputNames = copied.sort();
   const heading = /^# (.+)$/m.exec(readFileSync(join(target, "task.md"), "utf8"))?.[1];
   const sources = policy ? interfaceFile + " · " + policy.path : "legacy Sprowi project profile";
@@ -162,12 +202,14 @@ export function prepareFeature(options, directory) {
     engine: options.engine, model: options.model,
     machine: { engine: resolveEngine(config, options.engine).name, model: options.model ?? resolveEngine(config, options.engine).model },
     configDigest: digest(JSON.stringify(config)),
+    scenarios,
     inputNames,
     briefDigest: briefDigest(target, inputNames),
   };
 }
 
-export async function buildFeature(brief, directory, { rounds, budget, onProgress }) {
+// The pinned inputs of a run, refused when anything moved since the owner saw them.
+export function openBrief(brief, directory, budget) {
   const project = checkout(brief.project);
   if (project.revision !== brief.revision) {
     throw new Error("The startup revision changed after this brief was prepared. Prepare a new run for approval.");
@@ -177,6 +219,11 @@ export async function buildFeature(brief, directory, { rounds, budget, onProgres
   if (digest(JSON.stringify(config)) !== brief.configDigest || briefDigest(taskDirectory, brief.inputNames) !== brief.briefDigest) {
     throw new Error("The pinned brief or checks changed. Prepare a new run for approval.");
   }
+  return { project, config, taskDirectory };
+}
+
+export async function buildFeature(brief, directory, { rounds, budget, onProgress }) {
+  const { project, config, taskDirectory } = openBrief(brief, directory, budget);
   const { runLoop } = await import("./run-local.mjs");
   let reviewedRound;
   const progress = (event) => {

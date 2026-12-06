@@ -88,6 +88,10 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .scene-state:is([data-state='failed'], [data-state='interrupted']) { color: var(--red); }
 .scene-output { margin: 8px auto 0; color: var(--muted); font-size: .79rem; max-width: 62ch; }
 .scene-output:empty { display: none; }
+.next { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; margin: 14px auto 0; font-size: .8rem; }
+.next code { max-width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #1c1e20; color: var(--text); font: .72rem/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
+.next a { color: #bfd1e8; }
+.run-usage { margin-top: 10px; color: var(--muted); font: .68rem/1.5 var(--mono); }
 .hall-viewport { max-width: 1100px; margin: 0 auto; overflow: hidden; }
 
 .hall-canvas { position: relative; isolation: isolate; aspect-ratio: var(--scene-ratio); container-type: inline-size; overflow: hidden; }
@@ -274,6 +278,11 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .checks li > span:last-of-type { color: var(--muted); }
 .checks li p { width: 100%; padding-left: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .artifacts a { display: inline-block; padding-block: 4px; color: #bfd1e8; font-size: .83rem; overflow-wrap: anywhere; }
+.checks li code { font: .72rem/1.5 var(--mono); color: #aeb8b3; }
+.evidence { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.evidence summary { width: fit-content; color: var(--muted); font: 650 .68rem/1.6 var(--mono); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
+.evidence pre { max-height: 480px; margin: 10px 0 0; padding: 12px; border-radius: 8px; background: #17181a; overflow: auto; color: #c9ccd1; font: .72rem/1.55 var(--mono); }
+.evidence .d-add { color: var(--green); } .evidence .d-del { color: var(--red); } .evidence .d-hunk { color: var(--blue); } .evidence .d-file { color: #d7c7aa; }
 .history ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .history li + li { border-top: 1px solid var(--line); }
 .history a { display: grid; grid-template-columns: minmax(0, 1fr) 100px 150px 105px; align-items: center; gap: 12px; padding: 9px 12px; color: var(--muted); text-decoration: none; font-size: .78rem; }

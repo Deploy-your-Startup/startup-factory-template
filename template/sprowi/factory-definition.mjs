@@ -5,16 +5,25 @@ import { ENGINES } from "./lib.mjs";
 const identifier = /^[a-z][a-z0-9-]{0,47}$/;
 const crews = ["human", "pair", "ai", "machine"];
 
+// What each station accepts and hands on. The kinds carry the guarantees: only
+// an approved brief is built, only a checked candidate is reviewed and only a
+// reviewed patch reaches the handoff, however a playbook arranges its line.
 const handlers = {
-  "discovery.research": { receives: "start", outcomes: { ready: "research", failed: "failure" } },
-  "sprowi.discovery": { receives: "research", outcomes: { ready: "ideas", failed: "failure" }, model: true },
-  "factory.await-selection": { receives: "ideas", outcomes: {} },
-  "feature.prepare": { receives: "start", outcomes: { ready: "brief", failed: "failure" } },
-  "factory.approval": { receives: "brief", outcomes: { approved: "brief" } },
-  "sprowi.feature": { receives: "brief", outcomes: { passed: "patch", failed: "failure" }, model: true },
-  "factory.handoff": { receives: "patch", outcomes: {} },
-  "factory.stop": { receives: "failure", outcomes: {} },
+  "discovery.research": { receives: ["start"], outcomes: { ready: "research", failed: "failure" } },
+  "sprowi.discovery": { receives: ["research"], outcomes: { ready: "ideas", failed: "failure" }, model: true },
+  "factory.await-selection": { receives: ["ideas"], outcomes: {} },
+  "feature.prepare": { receives: ["start"], outcomes: { ready: "brief", failed: "failure" } },
+  "sprowi.plan-review": { receives: ["brief"], outcomes: { passed: "brief", findings: "brief", failed: "failure" }, model: true },
+  "factory.approval": { receives: ["brief"], outcomes: { approved: "approved brief" } },
+  "sprowi.feature": { receives: ["approved brief"], outcomes: { passed: "patch", failed: "failure" }, model: true },
+  "sprowi.implement": { receives: ["approved brief", "feedback"], outcomes: { patched: "candidate", failed: "failure" }, model: true },
+  "sprowi.verify": { receives: ["candidate", "checked candidate"], outcomes: { passed: "checked candidate", failed: "problem" } },
+  "sprowi.review": { receives: ["checked candidate", "patch"], outcomes: { passed: "patch", findings: "problem", failed: "failure" }, model: true },
+  "factory.rework": { receives: ["problem"], outcomes: { retry: "feedback", exhausted: "failure" } },
+  "factory.handoff": { receives: ["patch"], outcomes: {} },
+  "factory.stop": { receives: ["failure", "problem"], outcomes: {} },
 };
+export const stationIcons = ["draft", "scan", "stamp", "build", "flask", "lens", "shield", "wrench", "launch", "stop", "package"];
 
 function yq(input, expression, source) {
   const result = spawnSync("yq", ["--output-format=json", "--indent=0", expression, "-"], {
@@ -97,6 +106,25 @@ function validateModelSettings(station, location) {
   }
 }
 
+function validateLook(look, location) {
+  requireShape(look, ["icon", "short"], location);
+  if (look.icon !== undefined && !stationIcons.includes(look.icon)) {
+    throw new Error(location + ".icon: use one of " + stationIcons.join(", ") + ".");
+  }
+  if (look.short !== undefined && (typeof look.short !== "string" || !/^\S.{0,13}$/.test(look.short))) {
+    throw new Error(location + ".short: expected a name of 1–14 characters.");
+  }
+}
+
+function validateChecks(station, location) {
+  if (station.checks === undefined) return;
+  if (station.uses !== "sprowi.verify") throw new Error(location + ": only sprowi.verify takes checks.");
+  if (!Array.isArray(station.checks) || !station.checks.length || new Set(station.checks).size !== station.checks.length ||
+    station.checks.some((check) => typeof check !== "string" || !check)) {
+    throw new Error(location + ".checks: list each check once, for example [checks.lint].");
+  }
+}
+
 function validateWorkflow(workflow, path) {
   requireShape(workflow, ["entry", "maxRounds", "budget", "stations"], path);
   const { entry, maxRounds, stations } = workflow;
@@ -111,9 +139,11 @@ function validateWorkflow(workflow, path) {
   for (const [id, station] of Object.entries(stations)) {
     const location = path + ".stations." + id;
     if (!identifier.test(id)) throw new Error(location + ": invalid station ID.");
-    requireShape(station, ["uses", "label", "crew", "engine", "model", "on"], location);
+    requireShape(station, ["uses", "label", "crew", "look", "engine", "model", "checks", "on"], location);
     if (!Object.hasOwn(handlers, station.uses)) throw new Error(location + ": unknown handler " + station.uses + ".");
     validateModelSettings(station, location);
+    validateChecks(station, location);
+    if (station.look !== undefined) validateLook(station.look, location + ".look");
     label(station.label, location + ".label");
     if (station.crew !== undefined && !crews.includes(station.crew)) throw new Error(location + ": invalid crew.");
     const { outcomes } = handlers[station.uses];
@@ -127,20 +157,23 @@ function validateWorkflow(workflow, path) {
         throw new Error(edgeLocation + ": unknown target " + transition.to + ".");
       }
       const target = handlers[stations[transition.to]?.uses];
-      if (!target || target.receives !== artifact) {
-        throw new Error(edgeLocation + ": " + transition.to + " cannot receive " + artifact + ".");
+      if (!target || !target.receives.includes(artifact)) {
+        throw new Error(edgeLocation + ": " + transition.to + " cannot receive a " + artifact + ".");
       }
       label(transition.artifact, edgeLocation + ".artifact");
     }
   }
-  if (handlers[stations[entry].uses].receives !== "start") throw new Error(path + ".entry: handler needs an input.");
+  if (!handlers[stations[entry].uses].receives.includes("start")) throw new Error(path + ".entry: handler needs an input.");
 
   const reachable = new Set();
   function visit(id, ancestors = []) {
     if (ancestors.includes(id)) throw new Error(path + ": cycle at " + id + ".");
     if (reachable.has(id)) return;
     reachable.add(id);
-    for (const { to } of Object.values(stations[id].on ?? {})) visit(to, [...ancestors, id]);
+    // Rework is the one way back: it counts the rounds.
+    for (const [outcome, { to }] of Object.entries(stations[id].on ?? {})) {
+      visit(to, stations[id].uses === "factory.rework" && outcome === "retry" ? [] : [...ancestors, id]);
+    }
   }
   visit(entry);
   for (const id of Object.keys(stations)) {

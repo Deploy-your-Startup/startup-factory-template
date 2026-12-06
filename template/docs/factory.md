@@ -36,11 +36,17 @@ it failed. The rocket on its sled shows the workpiece: an outline while the
 brief is planned, a hull under construction, a finished rocket when a verified
 patch is ready, lifting off at the handoff, and grey after a stop.
 
+Select a station visit to see its evidence: prompt, findings, checks with their
+duration, the output of a failed check, the tests behind each scenario, the
+patch, and the tokens and cost. The top of the report shows the run's total and
+the command that continues it.
+
 ## Run a feature
 
 Create a Sprowi task with a brief and acceptance scenarios. The Factory resolves
-its startup checks and stops at **Approve the brief**. Review the pinned
-inputs, then approve that run:
+its startup checks, lets a model review the plan and stops at **Approve the
+brief**. The plan review already uses model budget. Read the pinned inputs and
+any open points, then approve that run:
 
 ```bash
 ./scripts/sprowi.sh new <startup> <task-title>
@@ -48,9 +54,53 @@ inputs, then approve that run:
 ./scripts/sprowi.sh factory approve <run-id>
 ```
 
-Sprowi builds the change and verifies it in a separate sandbox. The handoff
-requires a verified patch and a passing review. Take the local patch through
-your normal review and delivery process.
+After the approval the line works on its own:
+
+1. **Build** writes the change in a sandbox.
+2. **Checks** applies the patch to a clean checkout in a second sandbox without
+   credentials, runs the startup's checks and looks for a passing test per scenario.
+3. **Review** judges the checked patch and the tests that ran.
+4. **Rework** sends a failed check, an unproven scenario or a finding back to
+   Build, up to `maxRounds`. It stops early when the same problem returns twice.
+
+The handoff accepts only the exact patch that passed the checks and the review.
+Use the local `result.patch`, or push it and open a pull request, a draft by
+default:
+
+```bash
+./scripts/sprowi.sh factory deliver <run-id>
+```
+
+### Prove every scenario
+
+Each `##` heading in `acceptance-tests.md` is one scenario with GIVEN, WHEN and
+THEN. Its ID comes from the heading, or from a tag you put there:
+
+```markdown
+## An empty cart cannot be ordered [scenario:empty-cart]
+
+- GIVEN an empty cart
+- WHEN the visitor opens the checkout
+- THEN the order button is disabled
+```
+
+A test proves the scenario when it ran, passed and has `[scenario:empty-cart]`
+in its name. The Factory reads that from the JUnit file a check writes, so name
+the file in `startup-interface.yaml` as shown [below](#connect-a-startup). A
+brief without scenarios needs no report.
+
+### Continue a stopped run
+
+Stopped by you, by the budget or after the last round: the run keeps its brief,
+your approval and the latest patch. Continue at the station that stopped, with a
+fresh budget and fresh rounds:
+
+```bash
+./scripts/sprowi.sh factory resume <run-id> --rounds 2
+```
+
+A changed startup revision, brief or patch needs a new run. Ctrl-C stops the
+line and removes its sandboxes. After a crash, check `sbx ls` for leftovers.
 
 ## Connect a startup
 
@@ -73,7 +123,12 @@ actions:
     argv: [mise, run, lint]
   checks.test:
     argv: [mise, run, test]
+    report: reports/junit.xml
 ```
+
+`report` is the JUnit XML file the check writes while it runs. Keep it out of
+Git. Pytest writes one with `--junitxml`, Vitest and Playwright with their
+`junit` reporter.
 
 `testing.review-policy` informs Sprowi's review. The Factory checks for the
 resource and at least one `checks.*` action. Existing startups can still use
@@ -83,22 +138,43 @@ actions supply the checks and hub settings still supply the engine and limits.
 ## Adjust the production line
 
 `factory.yaml` sets the stations, transitions, artifact labels and round limits.
-Model stations (`sprowi.discovery`, `sprowi.feature`) choose their `engine`
-(`claude`, `codex`, `opencode` or `copilot`) and `model`. A workflow's `budget`
-caps each engine for the whole run with `costUsd`, `tokens` or `credits`:
+These stations make up a feature line:
+
+| `uses` | What it does | Outcomes |
+|---|---|---|
+| `feature.prepare` | pins the brief and resolves the checks | `ready`, `failed` |
+| `sprowi.plan-review` | looks for gaps in the brief | `passed`, `findings`, `failed` |
+| `factory.approval` | waits for you | `approved` |
+| `sprowi.implement` | writes the patch | `patched`, `failed` |
+| `sprowi.verify` | runs the checks and proves the scenarios | `passed`, `failed` |
+| `sprowi.review` | judges the checked patch | `passed`, `findings`, `failed` |
+| `factory.rework` | sends a problem back, counting rounds | `retry`, `exhausted` |
+| `factory.handoff`, `factory.stop` | end the line | |
+
+You can reorder, repeat or drop stations, but not the guarantees: without an
+approval there is no build, and without checks and a review there is no handoff.
+Split the checks over several `sprowi.verify` stations with
+`checks: [checks.lint]`; together they must run every check the startup offers.
+Give a station its own symbol and floor name with `look: { icon: shield, short: Lint }`.
+The older `sprowi.feature` station still builds, checks and reviews in one step,
+without scenario proof or resume.
+
+Model stations choose their `engine` (`claude`, `codex`, `opencode` or
+`copilot`) and `model`. A workflow's `budget` caps each engine for the whole run
+with `costUsd`, `tokens` or `credits`:
 
 ```yaml
   feature:
     entry: prepare
-    maxRounds: 2
+    maxRounds: 3
     budget:
-      claude: { costUsd: 3 }
+      claude: { costUsd: 5 }
     stations:
-      build:
-        uses: sprowi.feature
-        label: Build, check and review
+      implement:
+        uses: sprowi.implement
+        label: Build the change
         engine: claude
-        model: claude-sonnet-5-5
+        model: claude-haiku-5-5
 ```
 
 What the YAML leaves out comes from `sprowi/config.default.json`, which also

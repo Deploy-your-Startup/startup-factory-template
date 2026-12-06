@@ -155,7 +155,7 @@ function newTask(projectName, slug, experiment) {
   writeFileSync(
     join(directory, "acceptance-tests.md"),
     experiment
-      ? `# Acceptance tests\n\n- GIVEN a real test participant, WHEN they complete the primary action, THEN the action is recorded with a stable participant ID and timestamp.\n- GIVEN internal test traffic, WHEN the same action occurs, THEN it can be excluded from the KPI count.\n- GIVEN the recorded events, WHEN the measurement window ends, THEN the event count and sample size can be exported with a reproducible source.\n`
+      ? `# Acceptance tests\n\n## The primary action is recorded\n\n- GIVEN a real test participant\n- WHEN they complete the primary action\n- THEN the action is recorded with a stable participant ID and timestamp\n\n## Internal traffic stays out of the KPI\n\n- GIVEN internal test traffic\n- WHEN the same action occurs\n- THEN it can be excluded from the KPI count\n\n## The result can be exported\n\n- GIVEN the recorded events\n- WHEN the measurement window ends\n- THEN the event count and sample size can be exported with a reproducible source\n`
       : `# Acceptance tests\n\n## <Scenario name>\n\n- GIVEN <starting state>\n- WHEN <the action>\n- THEN <the observable outcome>\n`,
   );
   console.log(`${directory}\n\nEdit task.md, then:\n  scripts/sprowi.sh run ${projectName} ${number}-${slug}`);

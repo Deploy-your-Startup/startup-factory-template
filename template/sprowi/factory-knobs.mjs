@@ -4,7 +4,7 @@
 const n = value => Number(value.toFixed(1));
 const engines = ['claude', 'codex', 'opencode', 'copilot'];
 const modelStep = model => /haiku|mini|flash/i.test(model) ? 0 : /sonnet/i.test(model) ? 1 : /opus|gpt-5|pro/i.test(model) ? 2 : 3;
-const modelStations = new Set(['sprowi.discovery', 'sprowi.feature']);
+const modelStations = new Set(['sprowi.discovery', 'sprowi.feature', 'sprowi.plan-review', 'sprowi.implement', 'sprowi.review']);
 const number = new Intl.NumberFormat('en');
 const budgetKnobs = {
   costUsd: { label: 'Cost limit', value: v => `${number.format(v)} USD` },

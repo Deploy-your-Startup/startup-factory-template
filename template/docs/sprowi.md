@@ -26,6 +26,8 @@ sprowi/
   runs/<name>/<timestamp>/ result.json, result.patch, usage.json, engine events
   sandbox/                 sbxenv files and kits, one per engine
   run-local.mjs            the round loop (host)
+  run-session.mjs          checkouts and sandboxes behind a run (host)
+  factory-line.mjs         the stations of a Factory feature line (host)
   run-agent.mjs            one engine call (inside the agent sandbox)
   run-commands.mjs         setup and acceptance commands (inside a sandbox)
   publish.mjs              branch, push, draft PR (host, after the sandbox is gone)
@@ -217,7 +219,8 @@ is what makes the same loop usable for a sharp feature and for a vague idea.
 
 The scenarios are a draft of the tests, not a specification to maintain: once
 the tests cover them, the tests are the specification (see the
-[testing policy](testing-policy.md)).
+[testing policy](testing-policy.md)). Give each one its own `##` heading, so a
+[Factory feature run](factory.md#prove-every-scenario) can match it to a test.
 
 The target project must have a clean working tree: the patch is taken against
 its `HEAD`, and refusing a dirty tree is what keeps your own work out of it.

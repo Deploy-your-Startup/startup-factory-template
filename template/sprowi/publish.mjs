@@ -234,6 +234,9 @@ export async function publishPatch({ project, config, taskDirectory, patchPath, 
             .map((finding) => `- **${finding.rule ?? "Finding"}**${finding.file ? ` (\`${finding.file}\`)` : ""}: ${finding.problem}`)
             .join("\n")}`
         : "The reviewer reported no open findings.",
+      ...(result.scenarios?.length
+        ? ["", "## Proven scenarios", "", ...result.scenarios.map(({ title, tests }) => `- ${title}: ${tests.map((test) => `\`${test.replaceAll("`", "'")}\``).join(", ")}`)]
+        : []),
       "",
       "The patch was produced in a Docker Sandbox microVM and verified against a clean checkout by a sandbox without credentials. Review it as you would any change.",
     ].join("\n");

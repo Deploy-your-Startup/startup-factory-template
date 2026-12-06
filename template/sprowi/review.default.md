@@ -6,9 +6,9 @@ fix; a style preference that no rule below names is not a finding.
 
 Name the rule you are applying in every finding, as specifically as the project
 allows: `ADR 0005` rather than `Architecture`, so the next round knows what to
-read. Findings do not block a run — a change that passes the checks is
-publishable with findings attached — so a vague finding costs a round and buys
-nothing.
+read. On a Factory line with its own review station a finding sends the change
+back to rework; elsewhere a change that passes the checks stays publishable with
+findings attached. Either way a vague finding costs a round and buys nothing.
 
 ## The project's own rules
 
@@ -28,7 +28,8 @@ every change; you do not.
 When the task has an acceptance-tests document, every GIVEN / WHEN / THEN
 scenario is covered by a test that exercises what the scenario describes: the
 same preconditions, the same action, and an assertion on every outcome the THEN
-names. A test that asserts less than the scenario is a finding. Use
+names. A test that asserts less than the scenario is a finding, even when it
+carries the scenario's tag and passed. Use
 `Acceptance tests` as the rule.
 
 ## Scope and simplicity

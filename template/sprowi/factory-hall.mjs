@@ -26,6 +26,10 @@ const icons = {
   scan: 'M5 4h12v5 M5 4v16h7 M8 8h5 M8 12h2 M18 17l3 3 M18.5 14a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
   stamp: 'M3 19v-1a6 6 0 0 1 10-4 M13 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M14 17l2 2 5-6',
   build: 'm8 7-5 5 5 5 M16 7l5 5-5 5 M14 4l-4 16',
+  flask: 'M9.5 3.5h5 M10.5 3.5v6L5.5 18.2c-.8 1.4 0 2.3 1.4 2.3h10.2c1.4 0 2.2-.9 1.4-2.3L13.5 9.5v-6 M8 15h8',
+  lens: 'M16.5 10.5a6 6 0 1 1-12 0 6 6 0 0 1 12 0 M15 15l5.5 5.5 M8 10.7l1.9 1.9 3.3-3.6',
+  shield: 'M12 3.5l7 2.5v5.5c0 4.2-2.8 7.2-7 9-4.2-1.8-7-4.8-7-9V6z M9 12l2.2 2.2L15.2 10',
+  wrench: 'M19.5 7.5a4.5 4.5 0 0 1-6 5L7 19a2 2 0 0 1-3-3l6.5-6.5a4.5 4.5 0 0 1 5-6L13 6l.5 2.5L16 9z',
   launch: 'M12 3c3 2.5 4 6 3.5 10h-7C8 9 9 5.5 12 3z M8.5 13 6 17h3 M15.5 13 18 17h-3 M10 19h4',
   stop: 'm8 3 8 0 5 5v8l-5 5H8l-5-5V8z M8 12h8',
   package: 'm3 8 9-5 9 5-9 5z M3 8v9l9 5 9-5V8 M12 13v9',
@@ -33,7 +37,8 @@ const icons = {
 const iconFor = {
   'discovery.research': 'scan', 'sprowi.discovery': 'draft', 'factory.await-selection': 'stamp',
   'feature.prepare': 'draft', 'factory.approval': 'stamp', 'sprowi.feature': 'build',
-  'factory.handoff': 'launch', 'factory.stop': 'stop',
+  'sprowi.plan-review': 'scan', 'sprowi.implement': 'build', 'sprowi.verify': 'flask', 'sprowi.review': 'lens',
+  'factory.rework': 'wrench', 'factory.handoff': 'launch', 'factory.stop': 'stop',
 };
 
 const crewMarks = {
@@ -58,7 +63,7 @@ function block(station, X, Y, small, { html, label, short, state, selected, href
     <ellipse class="glow" cx="${n(gx)}" cy="${n(gy + 6)}" rx="${small ? 70 : 90}" ry="${small ? 36 : 46}"/>
     <polygon class="plate" points="${P([[X - w / 2 - 10, Y - d / 2 - 10], [X + w / 2 + 10, Y - d / 2 - 10], [X + w / 2 + 10, Y + d / 2 + 10], [X - w / 2 - 10, Y + d / 2 + 10]])}"/>
     ${box(X - w / 2, X + w / 2, Y - d / 2, Y + d / 2, 0, h, ['cell-t', 'cell-l', 'cell-r'])}
-    <g transform="${floor(X, Y, h, small ? 1.05 : 1.35)} translate(-12 -12)"><path class="paint" d="${icons[iconFor[station.uses] ?? 'package']}"/></g>
+    <g transform="${floor(X, Y, h, small ? 1.05 : 1.35)} translate(-12 -12)"><path class="paint" d="${icons[station.look?.icon ?? iconFor[station.uses] ?? 'package']}"/></g>
     ${tower}<path class="pole" d="M${n(px)} ${n(py)}v-20"/><circle class="lamp" cx="${n(px)}" cy="${n(py - 22)}" r="3.6"/>
     ${(crewMarks[station.crew] ?? crewMarks.machine)(mx, my)}
     <g transform="${floor(X - (small ? 26 : 34), Y + (small ? 58 : 84))}"><text class="floor-txt">${html(short.toUpperCase())}</text></g></a>`;
