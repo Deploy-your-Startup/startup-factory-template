@@ -1,0 +1,185 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixture } from "./discovery-test-fixture.mjs";
+import { approved, finding, greeting, lineFixture, readJson, refuse, stations, succeed } from "./factory-line-test-fixture.mjs";
+
+// What the page reads when it stages a run. A browser test of the motion itself
+// would need a dependency this repository does not have.
+const attributes = (tag) => Object.fromEntries([...tag.matchAll(/\sdata-([a-z-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
+const all = (html, pattern) => [...html.matchAll(pattern)].map(([tag]) => attributes(tag));
+const hall = (html) => ({
+  run: all(html, /<section class="run"[^>]*>/g)[0],
+  rocket: all(html, /<div class="pallet"[^>]*>/g)[0],
+  work: Object.fromEntries(all(html, /<a class="hall-station[^>]*>/g).map(({ label, work }) => [label, work])),
+  working: all(html, /<a class="hall-station[^>]*>/g).filter(({ working }) => working === "true").map(({ label }) => label),
+  visits: all(html, /<a href="#visit-\d+" data-visit=[^>]*>/g),
+  sign: /<text class="big"[^>]*>([^<]*)</.exec(html)[1],
+});
+// The rocket after each visit, for example "assembly 2".
+const rocket = (html) => hall(html).visits.map(({ workpiece, parts }) => `${workpiece} ${parts}`);
+
+// The shipped feature line under other station IDs, with a second review before the handoff.
+const names = { prepare: "intake", "plan-review": "advice", approve: "consent", implement: "forge", verify: "proof", review: "critic", rework: "again", handoff: "pad", stop: "end" };
+function renamed(yaml, look = "", stationLook = "") {
+  const [shared, feature] = yaml.split("  feature:\n");
+  return shared + "  feature:\n" + feature
+    .replace(/^ {6}([a-z-]+):$/gm, (line, id) => `      ${names[id]}:`)
+    .replace(/\b(to|entry): ([a-z-]+)/g, (text, key, id) => `${key}: ${names[id]}`)
+    .replace("    maxRounds: 3\n", `    maxRounds: 3\n${look}`)
+    .replace("passed: { to: pad, artifact: Verified patch }", "passed: { to: critic-two, artifact: Reviewed patch }")
+    .replace("      again:\n", `      critic-two:
+        uses: sprowi.review
+        label: Second opinion
+${stationLook}        on:
+          passed: { to: pad, artifact: Twice reviewed patch }
+          findings: { to: again, artifact: Review findings }
+          failed: { to: end, artifact: Review failure }
+      again:
+`);
+}
+
+test("GIVEN a playbook without any look WHEN its run needs a second round THEN the rocket is built up, loses its checks and is counted down", async (t) => {
+  const f = lineFixture(t, { script: { build: [{ files: greeting([]) }, { files: greeting() }] } });
+
+  await succeed(f.start());
+  const waiting = hall(f.read().html);
+  assert.deepEqual(waiting.working, ["Approve the brief"], "Only the station the run waits at works.");
+  assert.deepEqual([waiting.rocket.work, waiting.rocket.working, waiting.rocket.parts, waiting.rocket.flight], ["stamp", "true", "0", "false"]);
+
+  await succeed(f.command("approve", f.read().id));
+  const { run, html } = f.read();
+  assert.deepEqual(stations(run).slice(3), ["implement", "verify", "rework", "implement", "verify", "review", "handoff"]);
+  assert.deepEqual(rocket(html), ["plan 0", "plan 0", "plan 0", "assembly 2", "assembly 2", "assembly 2", "assembly 2", "assembly 3", "ready 4", "ready 4"]);
+  const scene = hall(html);
+  assert.deepEqual(scene.visits.slice(3, 7).map(({ during }) => during), ["1", "2", "2", "1"], "A build starts with an open hull, also in the second round.");
+  assert.equal(scene.run["run-id"], run.id);
+  assert.deepEqual([scene.run.launch, scene.run.opening, scene.run.countdown], ["true", "rise", "5"]);
+  assert.deepEqual([scene.rocket.flight, scene.rocket.finale, scene.rocket.working], ["true", "liftoff", "false"]);
+  assert.deepEqual(Object.values(scene.work), ["scan", "inspect", "stamp", "build", "test", "inspect", "none", "repair", "none"]);
+  assert.equal(scene.sign, "STARTUP WORKS");
+  assert.match(html, /Content-Security-Policy" content="default-src 'none'; script-src 'sha256-[^']+'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"/);
+  assert.match(html, /prefers-reduced-motion: reduce\) \{\s+\*, \*::before, \*::after \{ animation: none !important/);
+});
+
+test("GIVEN renamed stations, a second review and an own look WHEN the line runs THEN the hall follows the file and the settings stay the same", async (t) => {
+  const f = lineFixture(t, { script: { build: [{ files: greeting() }, { files: greeting() }, { files: greeting() }], review: [{}, { findings: [finding] }] }, playbook: (yaml) => renamed(yaml) });
+  const plain = await approved(f);
+  assert.deepEqual(stations(plain.run).slice(3), ["forge", "proof", "critic", "critic-two", "again", "forge", "proof", "critic", "critic-two", "pad"]);
+  assert.deepEqual(rocket(plain.html).slice(3), ["assembly 2", "assembly 3", "assembly 3", "assembly 3", "assembly 3", "assembly 2", "assembly 3", "assembly 3", "ready 4", "ready 4"]);
+  assert.equal(hall(plain.html).rocket.flight, "true");
+
+  writeFileSync(join(f.project, "factory.yaml"), renamed(readFileSync(join(f.factory, "factory.yaml"), "utf8"),
+    "    look: { opening: none, countdown: 3, finale: fireworks, sign: Tea & rockets }\n", "        look: { icon: shield, short: 2nd opinion, work: think }\n"));
+  f.projectGit("commit", "-qam", "another look");
+  assert.match((await succeed(f.command("check", "--for", "demo"))).stdout, /Unchanged since the last run/);
+
+  const { run, html } = await approved(f);
+  const scene = hall(html);
+  assert.equal(run.settings.fingerprint, plain.run.settings.fingerprint, "A look is not a setting.");
+  assert.deepEqual([scene.run.opening, scene.run.countdown, scene.rocket.finale], ["none", "3", "fireworks"]);
+  assert.equal(scene.sign, "TEA &amp; ROCKETS");
+  assert.equal(scene.work["Second opinion"], "think");
+  assert.equal(scene.work["Review the change"], "inspect");
+});
+
+test("GIVEN a line without plan review that builds in one station WHEN its patch is verified THEN the rocket is finished there and stays with finale none", async (t) => {
+  const f = lineFixture(t, { script: { build: [{ files: greeting() }] }, playbook: () => `version: 1
+name: Small works
+workflows:
+  feature:
+    entry: brief
+    maxRounds: 1
+    look: { countdown: 0, finale: none }
+    stations:
+      brief:
+        uses: feature.prepare
+        label: Brief
+        on: { ready: { to: ok, artifact: Brief }, failed: { to: halt, artifact: Failure } }
+      ok:
+        uses: factory.approval
+        label: Approve
+        on: { approved: { to: all-in-one, artifact: Approved brief } }
+      all-in-one:
+        uses: sprowi.feature
+        label: Build
+        on: { passed: { to: done, artifact: Patch }, failed: { to: halt, artifact: Failure } }
+      done: { uses: factory.handoff, label: Done }
+      halt: { uses: factory.stop, label: Halt }
+` });
+
+  const { html } = await approved(f);
+  const scene = hall(html);
+  assert.deepEqual(rocket(html), ["plan 0", "plan 0", "ready 4", "ready 4"]);
+  assert.equal(scene.visits[2].during, "1");
+  assert.deepEqual([scene.run.launch, scene.run.countdown, scene.rocket.flight], ["true", "0", "false"]);
+  assert.match(html, /Verified patch ready/);
+});
+
+test("GIVEN a run that stops after its last round WHEN the owner resumes it THEN the halted rocket goes on and no stopped run lifts off", async (t) => {
+  const f = lineFixture(t, { script: { build: [{ files: greeting() }], review: [{ silent: true }] } });
+  const stopped = await approved(f, refuse, /no usable verdict/);
+  assert.equal(rocket(stopped.html).at(-1), "halt 3");
+  assert.deepEqual([hall(stopped.html).run.launch, hall(stopped.html).rocket.flight], ["false", "false"]);
+
+  await succeed(f.command("resume", stopped.id));
+  assert.deepEqual(rocket(f.read().html).slice(-3), ["halt 3", "ready 4", "ready 4"]);
+  assert.equal(hall(f.read().html).rocket.flight, "true");
+});
+
+test("GIVEN a Discovery run WHEN it waits for a choice THEN its rocket is a concept, whatever the workflow is called", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const { stdout } = await succeed(f.sprowi(["factory", "run", "discovery", "--research-file", f.research]));
+  const report = /^FACTORY_REPORT (.+)$/m.exec(stdout)[1];
+  const html = readFileSync(report, "utf8");
+  assert.deepEqual(rocket(html), ["plan 0", "concept 4", "concept 4"]);
+  assert.deepEqual(Object.values(hall(html).work), ["scan", "think", "stamp", "none"]);
+  assert.deepEqual(hall(html).working, ["Choose an idea"]);
+  assert.equal(hall(html).run.launch, "false");
+
+  // Reports are drawn from the journal, so a recorded run can carry any workflow name.
+  const journal = report.replace(/report\.html$/, "run.json");
+  const run = readJson(journal);
+  writeFileSync(journal, JSON.stringify({ ...run, workflow: "idea-hunt" }));
+  await succeed(f.sprowi(["factory", "report", run.id]));
+  assert.deepEqual(rocket(readFileSync(report, "utf8")), ["plan 0", "concept 4", "concept 4"]);
+});
+
+test("GIVEN a verified patch from a workflow with another name WHEN its report is drawn THEN it lifts off like any other", async (t) => {
+  const f = lineFixture(t, { script: { build: [{ files: greeting() }] } });
+  const { run, id, directory } = await approved(f);
+  writeFileSync(join(directory, "run.json"), JSON.stringify({ ...run, workflow: "bug-fix" }));
+  await succeed(f.command("report", id));
+  const { html } = f.read();
+  assert.deepEqual([hall(html).run.launch, hall(html).rocket.flight], ["true", "true"]);
+  assert.match(html, /Verified patch ready/);
+});
+
+const line = (look) => (yaml) => yaml.replace("  feature:\n", `  feature:\n    look: ${look}\n`);
+for (const [look, reason] of [
+  ["{ countdown: 11 }", /workflows\.feature\.look\.countdown: expected whole seconds from 0 to 10\./],
+  ["{ countdown: 2.5 }", /workflows\.feature\.look\.countdown: expected whole seconds/],
+  ["{ finale: parade }", /workflows\.feature\.look\.finale: use one of liftoff, fireworks, none\./],
+  ["{ opening: curtain }", /workflows\.feature\.look\.opening: use one of rise, none\./],
+  ["{ sign: A sign that is far too long }", /workflows\.feature\.look\.sign: expected a name of 1–16 characters\./],
+  ["{ colour: red }", /workflows\.feature\.look: unknown field colour\./],
+  ["loud", /workflows\.feature\.look: expected a mapping\./],
+]) {
+  test(`GIVEN the workflow look ${look} WHEN checking the playbook THEN the Factory names the place and the valid values`, async (t) => {
+    await refuse(lineFixture(t, { playbook: line(look) }).command("check", "--for", "demo"), reason);
+  });
+}
+
+test("GIVEN a work animation that does not exist or a countdown without a handoff WHEN checking the playbook THEN the Factory refuses it", async (t) => {
+  const f = lineFixture(t);
+  const path = join(f.factory, "factory.yaml");
+  const yaml = readFileSync(path, "utf8");
+  writeFileSync(path, yaml.replace("uses: sprowi.verify\n", "uses: sprowi.verify\n        look: { work: dance }\n"));
+  await refuse(f.command("check"), /workflows\.feature\.stations\.verify\.look\.work: use one of scan, think, stamp, build, test, inspect, repair, none\./);
+  writeFileSync(path, yaml.replace("  discovery:\n", "  discovery:\n    look: { countdown: 5 }\n"));
+  await refuse(f.command("check"), /workflows\.discovery\.look\.countdown: only a line with a factory\.handoff station has a lift-off\./);
+  writeFileSync(path, yaml.replace("  discovery:\n", "  discovery:\n    look: { sign: Idea works }\n"));
+  await succeed(f.command("check"));
+});

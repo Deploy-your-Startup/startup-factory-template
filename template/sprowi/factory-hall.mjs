@@ -5,6 +5,9 @@
 // it on floor paths. The run report's script moves the rocket pallet and
 // recolours stations through the same data attributes it always used:
 // [data-site] with --x/--y, [data-edge] with data-taken and [data-pallet].
+// factory-rocket.mjs draws the rocket and what happens to it.
+
+import { ROCKET_BOX, renderRocket } from './factory-rocket.mjs';
 
 const C = 0.866;
 const iso = (X, Y, Z = 0) => [(X - Y) * C, (X + Y) * 0.5 - Z];
@@ -48,7 +51,7 @@ const crewMarks = {
 };
 crewMarks.pair = (x, y) => crewMarks.human(x - 4, y) + crewMarks.ai(x + 11, y - 14);
 
-function block(station, X, Y, small, { html, label, short, state, selected, href, position }) {
+function block(station, X, Y, small, { html, label, short, state, work, working, selected, href, position }) {
   const pad = station.role === 'handoff';
   const w = small ? 54 : 68, d = small ? 40 : 50, h = pad ? 6 : small ? 18 : 26;
   const [px, py] = iso(X + w / 2 - 5, Y - d / 2 + 5, h);
@@ -58,24 +61,16 @@ function block(station, X, Y, small, { html, label, short, state, selected, href
     const [a, b] = iso(X - 26, Y - 20, h);
     return `<path class="pole" d="M${n(a)} ${n(b)}v-74 M${n(a)} ${n(b - 66)}h16 M${n(a)} ${n(b - 42)}h12 M${n(a)} ${n(b - 18)}h12"/>`;
   })() : '';
-  return `<a class="hall-station${small ? ' branch' : ''}" data-site="${station.index}" data-role="${station.role}" data-label="${html(label)}" data-state="${state}" data-selected="${selected}" href="${href}" aria-label="${html(label)}" style="${position}">
+  return `<a class="hall-station${small ? ' branch' : ''}" data-site="${station.index}" data-role="${station.role}" data-label="${html(label)}" data-state="${state}" data-work="${work}" data-working="${working}" data-selected="${selected}" href="${href}" aria-label="${html(label)}" style="${position}">
     <title>${html(label)}</title>
     <ellipse class="glow" cx="${n(gx)}" cy="${n(gy + 6)}" rx="${small ? 70 : 90}" ry="${small ? 36 : 46}"/>
     <polygon class="plate" points="${P([[X - w / 2 - 10, Y - d / 2 - 10], [X + w / 2 + 10, Y - d / 2 - 10], [X + w / 2 + 10, Y + d / 2 + 10], [X - w / 2 - 10, Y + d / 2 + 10]])}"/>
     ${box(X - w / 2, X + w / 2, Y - d / 2, Y + d / 2, 0, h, ['cell-t', 'cell-l', 'cell-r'])}
     <g transform="${floor(X, Y, h, small ? 1.05 : 1.35)} translate(-12 -12)"><path class="paint" d="${icons[station.look?.icon ?? iconFor[station.uses] ?? 'package']}"/></g>
     ${tower}<path class="pole" d="M${n(px)} ${n(py)}v-20"/><circle class="lamp" cx="${n(px)}" cy="${n(py - 22)}" r="3.6"/>
-    ${(crewMarks[station.crew] ?? crewMarks.machine)(mx, my)}
+    <g class="hands">${(crewMarks[station.crew] ?? crewMarks.machine)(mx, my)}</g>
     <g transform="${floor(X - (small ? 26 : 34), Y + (small ? 58 : 84))}"><text class="floor-txt">${html(short.toUpperCase())}</text></g></a>`;
 }
-
-// The rocket rides a sled above the hall. Its parts show the workpiece:
-// a dashed outline while planning, a hull under construction, a blue concept
-// after Discovery, the finished rocket when a patch is ready, grey after a
-// stop, and a flame and trail when it lifts off.
-const SIL = 'M0 -64C7 -56 10 -49 10 -44L10 -24L19 -6L10 -10L8 -4L-8 -4L-10 -10L-19 -6L-10 -24L-10 -44C-10 -49 -7 -56 0 -64Z';
-const RS = 1.9;
-const ROCKET_BOX = { x: -46, y: -150, w: 92, h: 168 };
 
 function sprowiFigure() {
   return `<ellipse class="sp-shadow" cx="0" cy="0" rx="15" ry="5"/>
@@ -96,26 +91,12 @@ function sprowiFigure() {
     <path class="sp-leaf" d="M0 -82Q-9 -89 -11 -80Q-4 -77 0 -82Z"/><path class="sp-leaf-r" d="M0 -84.5Q6 -94 11 -88Q6 -82.5 0 -84.5Z"/>`;
 }
 
-function rocket() {
-  const [o, q] = iso(0, 0, 0);
-  const sled = points => points.map(point => { const [a, b] = iso(...point); return `${n(a - o)},${n(b - q)}`; }).join(' ');
-  return `<svg class="pallet-svg" viewBox="${ROCKET_BOX.x} ${ROCKET_BOX.y} ${ROCKET_BOX.w} ${ROCKET_BOX.h}" aria-hidden="true" focusable="false">
-    <polygon class="sled-s" points="${sled([[-20, 14, 0], [20, 14, 0], [20, 14, 5], [-20, 14, 5]])}"/>
-    <polygon class="sled-s" points="${sled([[20, -14, 0], [20, 14, 0], [20, 14, 5], [20, -14, 5]])}"/>
-    <polygon class="sled-t" points="${sled([[-20, -14, 5], [20, -14, 5], [20, 14, 5], [-20, 14, 5]])}"/>
-    <path class="trail" d="M0 -6V-210"/>
-    <g class="rocket"><g transform="translate(0 -4) scale(${RS})">
-      <path class="flame" d="M-6 -4Q0 22 6 -4Z"/>
-      <path class="holo" d="${SIL}"/>
-      <g class="fins"><path class="red" d="M-10 -24L-19 -6L-10 -10Z"/><path class="red" d="M10 -24L19 -6L10 -10Z"/></g>
-      <g class="hull"><path class="darkp" d="M-6 -10H6L8 -4H-8Z"/><rect class="white" x="-10" y="-45" width="20" height="35" rx="1.5"/><rect class="red" x="-10" y="-28" width="20" height="2.5"/>
-      <path class="red" d="M0 -64C7 -56 10 -49 10 -44L-10 -44C-10 -49 -7 -56 0 -64Z"/><circle class="glass" cx="0" cy="-35" r="4"/></g>
-    </g></g></svg>`;
-}
+const workpieceParts = { plan: 0, assembly: 2 };
 
 // Short names on the floor start right of the station and floor paths leave the
-// belt right after them, as in the Gobbo hall.
-export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, selected, hrefOf, workpiece, flight, live, name }) {
+// belt right after them, as in the Gobbo hall. workOf names what moves at the
+// rocket while a station works; working is true while the selected one does.
+export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, workOf = () => 'none', selected, hrefOf, workpiece, parts = workpieceParts[workpiece] ?? 4, working = false, flight, finale = 'liftoff', live, name, sign = 'Startup works' }) {
   const route = scene.spine.length ? scene.spine : [scene.entry];
   const onRoute = new Set(route.map(station => station.id));
   const branches = [...scene.stations.values()].filter(station => !onRoute.has(station.id));
@@ -171,13 +152,14 @@ export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, select
   const left = iso(L, Fr)[0] - 12, right = iso(R, B)[0] + 12;
   const top = hy - 12, bottom = iso(R, Fr, -14)[1] + 12;
   const width = right - left, height = bottom - top;
-  const percent = ([x, y]) => `--x:${((x - left) / width * 100).toFixed(3)}%;--y:${((y - top) / height * 100).toFixed(3)}%`;
+  const percent = ([x, y]) => `--x:${((x - left) / width * 100).toFixed(3)}%;--y:${((y - top) / height * 100).toFixed(3)}%;--climb:${n(y - top)}`;
   const anchor = station => positions.has(station.id)
     ? iso(positions.get(station.id), 12, 2) : iso(branchX.get(station.id), BRANCH_Y - 15, 2);
-  const stationMarks = [...route, ...branches].map(station => block(station,
+  const stationMarks = [...route, ...branches].map((station, index) => block(station,
     positions.get(station.id) ?? branchX.get(station.id), positions.has(station.id) ? -44 : BRANCH_Y, !positions.has(station.id), {
       html, label: labelOf(station), short: shortOf(station), state: stateOf(station), selected: station === selected,
-      href: hrefOf(station), position: percent(anchor(station)),
+      work: workOf(station), working: working && station === selected,
+      href: hrefOf(station), position: `${percent(anchor(station))};--n:${index}`,
     })).join('');
   const pallet = selected ?? route[0];
 
@@ -193,10 +175,10 @@ export function renderHallScene(scene, { html, labelOf, shortOf, stateOf, select
     <g class="sign" aria-hidden="true"><path class="pole" d="M${n(bx)} ${n(by)}V${n(ay)} L${n(hx)} ${n(hy)}"/>
       <g class="swing" style="transform-origin:${n(hx)}px ${n(hy)}px"><path class="chain" d="M${n(hx)} ${n(hy)}L${n(hx - 80)} ${n(hy + 18)}M${n(hx)} ${n(hy)}L${n(hx + 80)} ${n(hy + 18)}"/>
       <rect x="${n(hx - 96)}" y="${n(hy + 18)}" width="192" height="48" rx="4"/>
-      <text class="big" x="${n(hx)}" y="${n(hy + 41)}" text-anchor="middle">STARTUP WORKS</text>
+      <text class="big" x="${n(hx)}" y="${n(hy + 41)}" text-anchor="middle">${html(sign.toUpperCase())}</text>
       <text class="small" x="${n(hx)}" y="${n(hy + 56)}" text-anchor="middle">${html(String(name ?? '').toUpperCase().slice(0, 34))}</text></g></g>
   </svg>`;
-  const palletMark = `<div class="pallet" aria-hidden="true" data-pallet data-flight="${flight}" data-workpiece="${workpiece}" style="${percent(anchor(pallet))};--w:${(ROCKET_BOX.w / width * 100).toFixed(3)}%">${rocket()}</div>`;
+  const palletMark = `<div class="pallet" aria-hidden="true" data-pallet data-flight="${flight}" data-finale="${finale}" data-workpiece="${workpiece}" data-parts="${parts}" data-work="${workOf(pallet)}" data-working="${working}" style="${percent(anchor(pallet))};--w:${(ROCKET_BOX.w / width * 100).toFixed(3)}%">${renderRocket()}</div>`;
   return { markup: svg + palletMark, ratio: `${n(width)}/${n(height)}`, aspect: (width / height).toFixed(4) };
 }
 

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { finales, longestCountdown, openings, stationIcons, stationWork } from "./factory-look.mjs";
 import { ENGINES } from "./lib.mjs";
 
 const identifier = /^[a-z][a-z0-9-]{0,47}$/;
@@ -24,7 +25,6 @@ const handlers = {
   "factory.stop": { receives: ["failure", "problem"], outcomes: {} },
 };
 export const isModelStation = (uses) => Boolean(handlers[uses]?.model);
-export const stationIcons = ["draft", "scan", "stamp", "build", "flask", "lens", "shield", "wrench", "launch", "stop", "package"];
 
 function yq(input, expression, source) {
   const result = spawnSync("yq", ["--output-format=json", "--indent=0", expression, "-"], {
@@ -122,13 +122,35 @@ function validateModelSettings(station, location) {
   }
 }
 
-function validateLook(look, location) {
-  requireShape(look, ["icon", "short"], location);
-  if (look.icon !== undefined && !stationIcons.includes(look.icon)) {
-    throw new Error(location + ".icon: use one of " + stationIcons.join(", ") + ".");
+function oneOf(value, allowed, location) {
+  if (value !== undefined && !allowed.includes(value)) throw new Error(location + ": use one of " + allowed.join(", ") + ".");
+}
+
+function shortText(value, limit, location) {
+  if (value !== undefined && (typeof value !== "string" || !/^\S.*$/u.test(value) || [...value].length > limit)) {
+    throw new Error(location + ": expected a name of 1–" + limit + " characters.");
   }
-  if (look.short !== undefined && (typeof look.short !== "string" || !/^\S.{0,13}$/.test(look.short))) {
-    throw new Error(location + ".short: expected a name of 1–14 characters.");
+}
+
+function validateStationLook(look, location) {
+  requireShape(look, ["icon", "short", "work"], location);
+  oneOf(look.icon, stationIcons, location + ".icon");
+  oneOf(look.work, stationWork, location + ".work");
+  shortText(look.short, 14, location + ".short");
+}
+
+function validateWorkflowLook(look, stations, location) {
+  requireShape(look, ["opening", "countdown", "finale", "sign"], location);
+  oneOf(look.opening, openings, location + ".opening");
+  oneOf(look.finale, finales, location + ".finale");
+  shortText(look.sign, 16, location + ".sign");
+  const { countdown } = look;
+  if (countdown !== undefined && (!Number.isInteger(countdown) || countdown < 0 || countdown > longestCountdown)) {
+    throw new Error(location + ".countdown: expected whole seconds from 0 to " + longestCountdown + ".");
+  }
+  if (Object.values(stations).some(({ uses }) => uses === "factory.handoff")) return;
+  for (const key of ["countdown", "finale"]) {
+    if (look[key] !== undefined) throw new Error(location + "." + key + ": only a line with a factory.handoff station has a lift-off.");
   }
 }
 
@@ -142,7 +164,7 @@ function validateChecks(station, location) {
 }
 
 function validateWorkflow(workflow, path) {
-  requireShape(workflow, ["entry", "maxRounds", "budget", "stations"], path);
+  requireShape(workflow, ["entry", "maxRounds", "budget", "look", "stations"], path);
   const { entry, maxRounds, stations } = workflow;
   if (workflow.budget !== undefined) validateBudget(workflow.budget, path + ".budget");
   if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 5) {
@@ -159,7 +181,7 @@ function validateWorkflow(workflow, path) {
     if (!Object.hasOwn(handlers, station.uses)) throw new Error(location + ": unknown handler " + station.uses + ".");
     validateModelSettings(station, location);
     validateChecks(station, location);
-    if (station.look !== undefined) validateLook(station.look, location + ".look");
+    if (station.look !== undefined) validateStationLook(station.look, location + ".look");
     label(station.label, location + ".label");
     if (station.crew !== undefined && !crews.includes(station.crew)) throw new Error(location + ": invalid crew.");
     const { outcomes } = handlers[station.uses];
@@ -179,6 +201,7 @@ function validateWorkflow(workflow, path) {
       label(transition.artifact, edgeLocation + ".artifact");
     }
   }
+  if (workflow.look !== undefined) validateWorkflowLook(workflow.look, stations, path + ".look");
   if (!handlers[stations[entry].uses].receives.includes("start")) throw new Error(path + ".entry: handler needs an input.");
 
   const reachable = new Set();
