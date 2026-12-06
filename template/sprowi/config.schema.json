@@ -194,7 +194,7 @@
           "minLength": 1
         },
         "reasoningEffort": {
-          "description": "null for claude, which has no such flag.",
+          "description": "null keeps the default of the engine, which only claude supports. Claude has no \"none\". A Factory station can set its own with `effort`.",
           "type": [
             "string",
             "null"

@@ -40,9 +40,10 @@ const mode = prompt.startsWith("Judge") ? "plan" : prompt.startsWith("Review") ?
 const script = JSON.parse(readFileSync(${JSON.stringify(scriptPath)}, "utf8"));
 const step = script[mode].shift() ?? {};
 writeFileSync(${JSON.stringify(scriptPath)}, JSON.stringify(script));
-const model = process.argv[process.argv.indexOf("--model") + 1];
+const option = (name) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null;
+const [model, effort, maxSteps] = ["--model", "--effort", "--max-turns"].map(option);
 const diff = execFileSync("git", ["diff", "HEAD"], { encoding: "utf8" });
-appendFileSync(${JSON.stringify(join(f.root, "calls.log"))}, JSON.stringify({ mode, model, prompt, diff }) + "\\n");
+appendFileSync(${JSON.stringify(join(f.root, "calls.log"))}, JSON.stringify({ mode, model, effort, maxSteps, prompt, diff }) + "\\n");
 for (const [path, content] of Object.entries(step.files ?? {})) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
@@ -110,7 +111,9 @@ writeFileSync("reports/junit.xml", '<testsuites><testsuite name="greeting">' + c
 
 export const stations = (run) => run.visits.map(({ station }) => station);
 export const visitPanel = (html, id) => new RegExp(`<article[^>]*id="visit-${id}"[\\s\\S]*?</article>`).exec(html)[0];
-export const measurements = (html) => /<section class="measurements"[\s\S]*?<\/section>/.exec(html)[0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const plain = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+export const section = (html, heading) => plain(new RegExp(`<section class="tuning" aria-labelledby="${heading}-heading">[\\s\\S]*?</section>`).exec(html)?.[0] ?? "");
+export const measurements = (html) => plain(/<section class="measurements"[\s\S]*?<\/section>/.exec(html)[0]);
 
 export async function succeed(promise) {
   const result = await promise;

@@ -19,7 +19,7 @@ import { hubRoot, loadConfig, resolveEngine, validateConfig, validatePatch } fro
 import { openSession } from "./run-session.mjs";
 
 export async function runLoop({
-  projectName, taskDirectory, engineName, model, rounds, publish, checkOnly,
+  projectName, taskDirectory, engineName, model, tuning, rounds, publish, checkOnly,
   configuration, expectedRevision, outputDirectory, onProgress,
 }) {
   const config = configuration ?? loadConfig(projectName);
@@ -29,7 +29,7 @@ export async function runLoop({
   }
   // A run-scoped override: the effective config handed to the sandbox is built
   // from this object, so the sandbox sees the model the run actually uses.
-  const engine = { ...resolveEngine(config, engineName), ...(model ? { model } : {}) };
+  const engine = { ...resolveEngine(config, engineName), ...(model ? { model } : {}), ...tuning };
   const maxRounds = rounds ?? config.limits.maxRounds;
   const taskName = taskDirectory ? basename(taskDirectory) : "check";
   const runIdentifier = `${new Date().toISOString().replaceAll(/[:.]/g, "-")}-${taskName}`;

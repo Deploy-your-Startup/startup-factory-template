@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { renderFactoryFloor, renderHallScene } from './factory-hall.mjs';
 import { renderKnobs } from './factory-knobs.mjs';
-import { measureRun, measureUsage, visitDuration } from './factory-metrics.mjs';
+import { atLeast, durationLabel, measureRun, measureUsage, plural, visitDuration } from './factory-metrics.mjs';
 import { renderPlaybook } from './factory-playbook.mjs';
 import { factoryReportStyle } from './factory-report-style.mjs';
+import { renderComparison, renderSettings } from './factory-tuning.mjs';
+import { describeSettings } from './factory-settings.mjs';
 
 const labels = {
   ready: 'Ready', running: 'Running', waiting: 'Waiting for you',
@@ -205,19 +207,6 @@ function renderChecks(checks) {
 }
 
 const numbers = new Intl.NumberFormat('en');
-const plural = (count, word) => `${numbers.format(count)} ${word}${count === 1 ? '' : 's'}`;
-
-function durationLabel(milliseconds) {
-  if (milliseconds === null) return 'unknown';
-  if (milliseconds < 9950) return `${(milliseconds / 1000).toFixed(1)} s`;
-  const seconds = Math.round(milliseconds / 1000);
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.floor(seconds / 60);
-  return minutes < 60 ? `${minutes} min ${seconds % 60} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-}
-
-// A sum with gaps is a lower bound. Without any value there is nothing to show.
-const atLeast = (value, missing, known) => !missing ? value : known ? `at least ${value}` : 'unknown';
 const tokensLabel = usage => atLeast(numbers.format(usage.tokens), usage.unreported, usage.tokens);
 const costLabel = usage => atLeast(`${usage.costUsd.toFixed(2)} USD`, usage.unreported + usage.unpriced, usage.costUsd);
 
@@ -334,15 +323,16 @@ function renderMeasurements(scene, run) {
     ${table('By station', 'Visits', stations)}${rounds ? table('By round', 'Ended at', rounds) : ''}</section>`;
 }
 
-function renderInspector(scene, run, prefix, readPatch) {
+function renderInspector(scene, run, settings, prefix, readPatch) {
   if (!scene.entry) return '';
+  const knobs = { html, settings, changes: run.settings?.changes };
   const visits = scene.visits.map(visit => {
     const station = visit.data;
     return `<article class="inspector-card" id="${visit.anchor}" tabindex="-1"${visit === scene.current ? ' data-default' : ''}>
       <div class="section-heading"><h3>${html(station?.label ?? visit.station)}</h3><span class="status-pill" data-state="${visit.status}">${labels[visit.status]}</span></div>
       <p class="inspector-meta">${[station && crewLabels[station.crew], time(visit.startedAt), visitDuration(visit) !== null && durationLabel(visitDuration(visit)), visit.round && `Round ${visit.round}`, (visit.usage || visit.call && visit.status !== 'running') && usageLabel(measureUsage([visit]))].filter(Boolean).join(' <span aria-hidden="true">/</span> ')}</p>
       ${renderHandoffs(visit, scene, prefix)}
-      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition, machine: visit.machine, maxRounds: visit.maxRounds })}${renderFindings(visit.findings)}${renderChecks(visit.checks)}${renderLog(visit.log)}${renderScenarios(visit.scenarios)}${renderContents(visit, readPatch)}${renderArtifacts(visit.artifacts, prefix)}</article>`;
+      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { ...knobs, visit })}${renderFindings(visit.findings)}${renderChecks(visit.checks)}${renderLog(visit.log)}${renderScenarios(visit.scenarios)}${renderContents(visit, readPatch)}${renderArtifacts(visit.artifacts, prefix)}</article>`;
   }).join('');
   const stations = [...scene.stations.values()].map(station => {
     const outcomes = Object.entries(station.on ?? {}).map(([outcome, route]) => {
@@ -352,19 +342,21 @@ function renderInspector(scene, run, prefix, readPatch) {
     return `<article class="inspector-card" id="station-${station.index}" tabindex="-1"${station === scene.entry && !scene.current ? ' data-default' : ''}>
       <div class="section-heading"><h3>${html(station.label ?? station.id)}</h3><span class="status-pill" data-state="pending">Planned</span></div>
       <p class="inspector-meta">${crewLabels[station.crew]} <span aria-hidden="true">/</span> <code>${html(station.uses)}</code></p>
-      ${outcomes ? `<dl class="io">${outcomes}</dl>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition })}</article>`;
+      ${outcomes ? `<dl class="io">${outcomes}</dl>` : ''}${renderKnobs(station, knobs)}</article>`;
   }).join('');
   return `<section class="inspector" aria-labelledby="inspector-heading"><h2 id="inspector-heading">Station details</h2>${visits}${stations}</section>`;
 }
 
-function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '', index = false, readPatch } = {}) {
+function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '', index = false, runsPrefix = '../', comparison, readPatch } = {}) {
   const status = valueStatus(run.status, 'ready');
   let summary = scene.launch ? 'Verified patch ready' : outcomeMessage[status] ?? labels[status];
   if (status === 'waiting' && scene.current?.data?.uses === 'factory.await-selection') summary = 'Choose an idea to continue';
+  // A run without recorded settings shows what its playbook says.
+  const settings = run.settings?.values ?? describeSettings({ workflow: run.workflow, definition: run.definition });
   return `<section class="run" data-run data-entry="${scene.entry?.index ?? ''}" data-launch="${scene.launch}" aria-label="${html(run.name || 'Factory run')}">
     <nav class="hall-nav" aria-label="Factory navigation">${indexLink}<div>${reportLink}${index || status === 'running' || status === 'waiting' ? '<button type="button" data-action="refresh" hidden>Refresh</button>' : ''}</div></nav>
     <section class="hall" aria-labelledby="hall-heading"><h2 id="hall-heading" class="screen-reader">Factory hall</h2>${renderHall(scene, run, summary)}${renderTimeline(scene, run)}</section>
-    ${renderInspector(scene, run, prefix, readPatch)}${renderMeasurements(scene, run)}</section>`;
+    ${renderInspector(scene, run, settings, prefix, readPatch)}${renderMeasurements(scene, run)}${renderSettings(run, settings, { html, runsPrefix })}${renderComparison(comparison, { html, runsPrefix, current: run.settings?.fingerprint })}</section>`;
 }
 
 function renderHistory(runs, prefix = '') {
@@ -635,10 +627,10 @@ function document(title, brand, body) {
 <main class="shell">${body}</main><script>${script}</script></body></html>\n`;
 }
 
-export function renderFactoryReport(run, { artifactPrefix = '', indexPath = '../index.html', reportPath, history = [], monitor = false, readPatch } = {}) {
+export function renderFactoryReport(run, { artifactPrefix = '', indexPath = '../index.html', reportPath, history = [], comparison, monitor = false, readPatch } = {}) {
   const indexLink = `<a class="text-link" href="${html(indexPath)}">Factory overview</a>`;
   const reportLink = reportPath ? `<a class="text-link" href="${html(reportPath)}">Open run report</a>` : '';
-  const body = renderRunBody(run, resolveScene(run), { prefix: html(artifactPrefix), indexLink, reportLink, index: monitor, readPatch });
+  const body = renderRunBody(run, resolveScene(run), { prefix: html(artifactPrefix), indexLink, reportLink, index: monitor, comparison, readPatch });
   return document(run.name ?? 'Factory run', 'Startup Factory', body + renderHistory(history, '../'));
 }
 
@@ -648,6 +640,6 @@ export function renderFactoryIndex(factory, runs, { workshops, playbook } = {}) 
   const view = runs[0] ?? { workflow, definition, playbook, name: factory.name, status: 'ready', visits: [] };
   const prefix = runDirectory(view);
   const reportLink = prefix ? `<a class="text-link" href="${prefix}report.html">Open run report</a>` : '';
-  const body = renderRunBody(view, resolveScene(view), { prefix, reportLink, index: true }) + renderHistory(runs);
+  const body = renderRunBody(view, resolveScene(view), { prefix, reportLink, index: true, runsPrefix: '' }) + renderHistory(runs);
   return document(factory.name, factory.name, body);
 }

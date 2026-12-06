@@ -3,13 +3,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { hubRoot, readJson, registryProjects } from "./lib.mjs";
-import { loadFactory } from "./factory-definition.mjs";
+import { hubRoot, loadConfig, readJson, registryProjects } from "./lib.mjs";
+import { compareRuns } from "./factory-comparison.mjs";
+import { configWithBudget, loadFactory } from "./factory-definition.mjs";
 import { renderFactoryIndex, renderFactoryReport } from "./factory-report.mjs";
 import { generateDiscoveryPreview, prepareDiscovery } from "./discovery.mjs";
-import { buildFeature, openBrief, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
+import { buildFeature, nextFeatureSettings, openBrief, prepareFeature, readStartupPlaybook } from "./factory-feature.mjs";
 import { publish, receivedBy } from "./factory-handoffs.mjs";
-import { chooseModel, closeLine, grantResume, handOffCandidate, lineActions, resumePoint } from "./factory-line.mjs";
+import { closeLine, grantResume, handOffCandidate, lineActions, resumePoint } from "./factory-line.mjs";
+import { changedSettings, changeText, chooseModel, describeSettings, fingerprint, stationTuning, tuneStation, withCurrentPrompts } from "./factory-settings.mjs";
 import { selectIdea } from "./experiment.mjs";
 
 const playbook = join(hubRoot, "factory.yaml");
@@ -25,6 +27,7 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const index = join(runs, "index.html");
 const workshopRoot = join(runs, "workshops");
 const projectId = /^[a-z0-9][a-z0-9-]{0,80}$/;
+const shownRuns = 20;
 const preparedWorkshops = new Map();
 let startupRegistry;
 const report = (directory) => join(directory, "report.html");
@@ -32,7 +35,7 @@ const report = (directory) => join(directory, "report.html");
 const help = `The Startup Factory
 
   scripts/sprowi.sh factory open [--print]       see the hall, current work and previous runs
-  scripts/sprowi.sh factory check [--for <startup>]   validate a Factory playbook
+  scripts/sprowi.sh factory check [--for <startup>]   validate a playbook and show what changed since the last run
   scripts/sprowi.sh factory run discovery [--for <startup>] [--engine <name>] [--research-file <json>]
   scripts/sprowi.sh factory run feature --for <startup> --task <task>
   scripts/sprowi.sh factory approve <run-id>    start a feature from its approved brief
@@ -139,22 +142,58 @@ function saveRun(run, directory) {
   writeReport(run, directory);
 }
 
-function writeIndex(factory) {
-  const history = readdirSync(runs, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && runId.test(entry.name) && existsSync(join(runs, entry.name, "run.json")))
-    .map((entry) => entry.name).sort().reverse().slice(0, 20).flatMap((id) => {
-      let record;
-      try {
-        record = loadRun(id);
-      } catch {
-        // A broken historical journal must not stop another run's checkpoints.
-        return [];
+// Every recorded run, newest first. A comparison needs all of them, and the hall
+// is drawn at each checkpoint, so a journal is only read again when it changed.
+const journals = new Map();
+
+function loadHistory() {
+  return readdirSync(runs, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && runId.test(entry.name))
+    .map((entry) => entry.name).sort().reverse().flatMap((id) => {
+      const stat = lstatSync(join(runs, id, "run.json"), { throwIfNoEntry: false });
+      if (!stat) return [];
+      const state = stat.mtimeMs + ":" + stat.size + ":" + stat.ino;
+      if (journals.get(id)?.state !== state) {
+        try {
+          journals.set(id, { state, ...loadRun(id) });
+        } catch {
+          // A broken historical journal must not stop another run's checkpoints.
+          journals.set(id, { state });
+        }
       }
-      const { run, directory } = record;
+      const { run, directory } = journals.get(id);
+      if (!run) return [];
       if (recoverInterrupted(run)) saveRun(run, directory);
       return [run];
     });
-  atomicWrite(index, renderFactoryIndex(factory, history, { workshops: renderWorkshops(factory, history), playbook: hubPlaybook() }));
+}
+
+// The runs of one line: the same workflow for the same startup.
+function runsOf(history, workflow, target) {
+  return history.filter((run) => run.workflow === workflow &&
+    (workflow === "discovery" || (run.target ?? run.feature?.project) === target));
+}
+
+const lastSettings = (history) => history.find(({ settings }) => settings);
+
+// Pins what a run works with and what differs from the line's previous run.
+function recordSettings(run, values) {
+  const earlier = runsOf(loadHistory(), run.workflow, run.target).filter(({ id }) => id < run.id);
+  const previous = lastSettings(earlier);
+  run.settings = {
+    fingerprint: fingerprint(values), values,
+    ...(previous ? { previous: previous.id, changes: changedSettings(previous.settings.values, values) } : {}),
+  };
+}
+
+function refreshSettings(run) {
+  if (run.settings) recordSettings(run, withCurrentPrompts(run.settings.values));
+}
+
+function writeIndex(factory) {
+  const history = loadHistory();
+  const workshops = renderWorkshops(factory, history);
+  atomicWrite(index, renderFactoryIndex(factory, history.slice(0, shownRuns), { workshops, playbook: hubPlaybook() }));
 }
 
 // The YAML text a hall renders, so every report can show its own playbook.
@@ -203,8 +242,7 @@ function renderWorkshops(factory, history) {
     ...startupRegistry.map(({ name }) => ({ label: name, target: name, slug: "startup-" + name, workflow: "feature" })),
   ];
   return rooms.flatMap(({ label, target, slug, workflow, description }) => {
-    const scoped = history.filter((run) => run.workflow === workflow &&
-      (workflow === "discovery" || (run.target ?? run.feature?.project) === target));
+    const scoped = runsOf(history, workflow, target);
     const latest = scoped.find((run) => run.status === "running") ?? scoped[0];
     const prepared = workshopDefinition(factory, target);
     const definition = latest?.definition ?? prepared.definition;
@@ -219,7 +257,8 @@ function renderWorkshops(factory, history) {
       artifactPrefix: latest ? "../" + latest.id + "/" : "",
       indexPath: "../index.html",
       reportPath: latest ? "../" + latest.id + "/report.html" : undefined,
-      history: scoped,
+      history: scoped.slice(0, shownRuns),
+      comparison: workflow === "feature" ? compareRuns(scoped) : undefined,
       monitor: true,
       readPatch: latest ? patchReader(runDirectory(latest.id)) : undefined,
     }));
@@ -280,6 +319,23 @@ function recordUsage({ directory }, visit, path) {
   if (existsSync(local) && lstatSync(local).isFile()) visit.usage = readJson(local);
 }
 
+// Discovery has its own engine default beside Sprowi's configuration of the hub.
+function discoveryConfig({ research, run }) {
+  return { ...configWithBudget(loadConfig("startup-factory"), run.definition.budget), engine: research.engine.name };
+}
+
+function discoverySettings(context) {
+  const { run, options } = context;
+  const path = "sprowi/discovery/";
+  const profile = "sprowi/projects/startup-factory.json";
+  return describeSettings({
+    workflow: run.workflow, definition: run.definition, config: discoveryConfig(context), overrides: options,
+    profile: { path: profile, values: readJson(join(hubRoot, profile)) }, enginePath: path + "config.json", commandsPath: profile,
+    documents: [["task", "Task", "task.md"], ["review", "Review instructions", "review.md"], ["discovery", "Discovery configuration", "config.json"]]
+      .map(([name, label, file]) => ({ name, label, path: path + file, content: readFileSync(join(hubRoot, path, file)) })),
+  });
+}
+
 const stationActions = {
   ...lineActions,
 
@@ -288,18 +344,18 @@ const stationActions = {
     context.research = await prepareDiscovery({ ...context.options, engine });
     atomicWrite(join(context.directory, "research.json"), JSON.stringify(context.research.report, null, 2) + "\n");
     publish(context, visit, { kind: "research", label: "Research sources", path: "research.json" });
+    recordSettings(context.run, discoverySettings(context));
     return { outcome: "ready" };
   },
 
   async "sprowi.discovery"(context, visit) {
     const station = context.run.definition.stations[visit.station];
-    const { model, source } = chooseModel(context.options, station);
-    const { engine } = context.research;
-    visit.machine = { engine: engine.name, model: model ?? engine.model, source };
+    const { engine, machine } = tuneStation(discoveryConfig(context), context.options, station);
+    visit.machine = machine;
     visit.call = visit.station;
     checkpoint(context);
     const result = await generateDiscoveryPreview({
-      options: { ...context.options, model, budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
+      options: { ...context.options, model: engine.model, tuning: stationTuning(station), budget: context.run.definition.budget, rounds: context.run.definition.maxRounds },
       prepared: context.research,
       directory: context.directory,
       onProgress: measuredProgress(context, visit),
@@ -320,12 +376,13 @@ const stationActions = {
   },
 
   "feature.prepare"(context, visit) {
-    const { engine, model, source } = chooseModel(context.options, modelStation(context.run.definition, "sprowi.feature"));
-    context.run.feature = prepareFeature({
-      ...context.options, engine, model, budget: context.run.definition.budget, definition: context.run.definition,
+    const overrides = { engine: context.options.engine, model: context.options.model };
+    const { settings, ...feature } = prepareFeature({
+      ...context.options, overrides, budget: context.run.definition.budget, definition: context.run.definition,
     }, context.directory);
-    context.run.feature.machine.source = source;
-    context.run.overrides = { engine: context.options.engine, model: context.options.model };
+    context.run.feature = feature;
+    context.run.overrides = overrides;
+    recordSettings(context.run, settings);
     context.run.title = context.run.feature.title;
     visit.detail = context.run.feature.provenance;
     for (const name of context.run.feature.inputNames) {
@@ -347,9 +404,14 @@ const stationActions = {
   },
 
   async "sprowi.feature"(context, visit) {
-    visit.machine = context.run.feature.machine;
-    visit.call = visit.station;
-    const result = await buildFeature(context.run.feature, context.directory, {
+    const { feature, overrides, definition } = context.run;
+    const result = await buildFeature(feature, context.directory, {
+      station: definition.stations[visit.station], overrides,
+      onStart(machine) {
+        visit.machine = machine;
+        visit.call = visit.station;
+        checkpoint(context);
+      },
       rounds: context.run.definition.maxRounds,
       budget: context.run.definition.budget,
       onProgress: measuredProgress(context, visit),
@@ -519,6 +581,7 @@ async function resume(id, rounds) {
     run.resumes = [...(run.resumes ?? []), { at: now(), station: point.station, visit: run.visits.length + 1 }];
     run.status = "running";
     run.pid = process.pid;
+    refreshSettings(run);
     delete run.finishedAt;
     const context = { factory: loadHubFactory(run), run, directory };
     checkpoint(context);
@@ -589,11 +652,23 @@ async function decide(id, action, ideaFile, slug) {
     visit.finishedAt = now();
     run.status = "running";
     run.pid = process.pid;
+    refreshSettings(run);
     checkpoint(context);
     await operate(context, edge.to, edge.artifact);
   } finally {
     unlock();
   }
+}
+
+// What the next run would do differently from the last one.
+function printChangedSettings(name, definition) {
+  const settings = nextFeatureSettings(name, definition);
+  const last = existsSync(runs) ? lastSettings(runsOf(loadHistory(), "feature", name)) : undefined;
+  console.log("Settings " + fingerprint(settings).slice(0, 12));
+  if (!last) return console.log("No earlier run to compare with.");
+  const changes = changedSettings(last.settings.values, settings);
+  console.log(changes.length ? "Changed since the last run:" : "Unchanged since the last run.");
+  for (const change of changes) console.log("  " + [change.station, change.label].filter(Boolean).join(" · ") + ": " + changeText(change) + "  (" + change.path + ")");
 }
 
 export async function factoryCommand(args) {
@@ -608,6 +683,7 @@ export async function factoryCommand(args) {
     const factory = startup?.factory ?? loadFactory(playbook);
     console.log("Factory workflows: " + Object.keys(factory.workflows).join(", "));
     if (startup) console.log(startup.factory ? "Startup playbook at " + startup.revision.slice(0, 12) : "Using the shared feature playbook.");
+    if (startup?.configured && factory.workflows.feature) printChangedSettings(values.for, factory.workflows.feature);
     return;
   }
   ensureRunRoot();

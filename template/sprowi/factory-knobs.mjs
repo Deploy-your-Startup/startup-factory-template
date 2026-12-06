@@ -1,21 +1,13 @@
-// The settings a model station runs with, drawn as instruments with the
-// factory.yaml path that sets each one.
+// The settings a station runs with, drawn as instruments with the place that
+// sets each one.
+
+import { isModelStation } from './factory-definition.mjs';
+import { changeText, settingText } from './factory-settings.mjs';
 
 const n = value => Number(value.toFixed(1));
 const engines = ['claude', 'codex', 'opencode', 'copilot'];
 const modelStep = model => /haiku|mini|flash/i.test(model) ? 0 : /sonnet/i.test(model) ? 1 : /opus|gpt-5|pro/i.test(model) ? 2 : 3;
-const modelStations = new Set(['sprowi.discovery', 'sprowi.feature', 'sprowi.plan-review', 'sprowi.implement', 'sprowi.review']);
-const number = new Intl.NumberFormat('en');
-const budgetKnobs = {
-  costUsd: { label: 'Cost limit', value: v => `${number.format(v)} USD` },
-  tokens: { label: 'Token guard', value: v => `${number.format(v)} tokens` },
-  credits: { label: 'AI credits', value: v => `${number.format(v)} credits` },
-};
-const sources = {
-  'factory.yaml': 'Set in factory.yaml.',
-  'run option': 'Overridden for this run with --engine or --model.',
-  'Sprowi config': 'Not set in factory.yaml: Sprowi’s hub configuration chose it.',
-};
+const efforts = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 const art = {
   dial(index, count) {
@@ -33,38 +25,58 @@ const art = {
   gauge() {
     return `<path class="face" d="M8 52a30 30 0 1 1 60 0z"/><path class="stroke" d="M14 50a24 24 0 0 1 48 0"/><path class="hotline" d="M38 50L56 30"/><circle class="hub" cx="38" cy="50" r="5"/>`;
   },
+  list() {
+    return `<rect class="face" x="12" y="8" width="52" height="60" rx="6"/>${[24, 38, 52].map(y => `<path class="hotline" d="M20 ${y}l4 4 6-8"/><path class="stroke" d="M36 ${y}h20"/>`).join('')}`;
+  },
+  sheet() {
+    return `<path class="face" d="M14 6h34l14 14v50H14z"/><path class="stroke" d="M48 6v14h14"/>${[32, 42, 52].map((y, k) => `<path class="${k ? 'stroke' : 'hotline'}" d="M22 ${y}h${k === 2 ? 18 : 32}"/>`).join('')}`;
+  },
   counter(value) {
     return String(value).padStart(2, '0').slice(-2).split('').map((digit, k) =>
       `<rect class="face" x="${10 + k * 30}" y="14" width="26" height="48" rx="5"/><text class="digit" x="${23 + k * 30}" y="48" text-anchor="middle">${digit}</text>`).join('');
   },
 };
 
-function card({ label, value, path, drawing, muted = false }, html) {
-  return `<li class="knob"${muted ? ' data-muted="true"' : ''}><svg viewBox="0 0 76 76" aria-hidden="true">${drawing}</svg>
-    <span class="knob-label">${html(label)}</span><strong>${html(value)}</strong><code>${html(path).replaceAll('.', '.<wbr>')}</code></li>`;
+function drawing({ name, value }) {
+  if (name === 'engine') return art.switch(engines.indexOf(value), engines.length);
+  if (name === 'model') return art.dial(value ? modelStep(value) : 0, 4);
+  if (name === 'effort') return art.dial(Math.max(0, efforts.indexOf(value)), efforts.length);
+  if (name === 'maxRounds') return art.counter(value ?? 0);
+  if (name === 'checks') return art.list();
+  if (name === 'instructions') return art.sheet();
+  return art.gauge();
 }
 
-// station: its factory.yaml entry; machine: what a visit recorded it ran with.
-// maxRounds: the limit a visit ran with, which a resumed run raises.
-export function renderKnobs(station, { html, workflow, definition, machine, maxRounds = definition?.maxRounds }) {
-  if (!modelStations.has(station?.uses)) return '';
-  const base = `workflows.${workflow}`;
-  const at = `${base}.stations.${station.id}`;
-  const engine = machine?.engine ?? station.engine;
-  const model = machine?.model ?? station.model;
-  const fallback = 'sprowi/config.default.json';
-  const knobs = [
-    { label: 'Engine', value: engine ?? 'Hub default', path: station.engine ? `${at}.engine` : fallback,
-      drawing: art.switch(engines.indexOf(engine), engines.length), muted: !station.engine },
-    { label: 'Model', value: model ?? 'Hub default', path: station.model ? `${at}.model` : fallback,
-      drawing: art.dial(model ? modelStep(model) : 0, 4), muted: !station.model },
-    ...Object.entries(definition?.budget?.[engine] ?? {}).map(([key, value]) => ({
-      label: budgetKnobs[key].label, value: budgetKnobs[key].value(value), path: `${base}.budget.${engine}.${key}`, drawing: art.gauge(),
-    })),
-    { label: 'Rounds max.', value: `${maxRounds} ${maxRounds === 1 ? 'round' : 'rounds'}`,
-      path: maxRounds === definition?.maxRounds ? `${base}.maxRounds` : 'raised by factory resume', drawing: art.counter(maxRounds ?? 0) },
-  ];
-  const note = machine ? sources[machine.source] ?? '' : station.engine || station.model ? sources['factory.yaml'] : sources['Sprowi config'];
+// The card already shows the new value.
+function changeNote(change) {
+  if (change.from === undefined) return 'new';
+  return Array.isArray(change.from) ? changeText(change) : `was ${settingText({ name: change.name, value: change.from })}`;
+}
+
+function card(setting, change, html) {
+  const { label, path } = setting;
+  const own = path.startsWith('workflows.') || path.startsWith('--');
+  return `<li class="knob"${own ? '' : ' data-muted="true"'}><svg viewBox="0 0 76 76" aria-hidden="true">${drawing(setting)}</svg>
+    <span class="knob-label">${html(label)}</span><strong>${html(settingText(setting))}</strong>${change ? `<span class="knob-change">${html(changeNote(change))}</span>` : ''}<code>${html(path).replaceAll('.', '.<wbr>')}</code></li>`;
+}
+
+// settings: what the run recorded, or what its playbook says. visit: what one
+// visit ran with, which differs when a resume raised the rounds and in runs
+// recorded before they kept their settings.
+export function renderKnobs(station, { html, settings, changes = [], visit }) {
+  if (!station) return '';
+  const machine = visit?.machine;
+  const own = settings.filter(setting => setting.station === station.id).map(setting =>
+    machine?.[setting.name] === undefined || machine[setting.name] === setting.value ? setting
+      : { ...setting, value: machine[setting.name], path: machine.source === 'run option' ? '--' + setting.name : setting.path });
+  const engine = own.find(({ name }) => name === 'engine')?.value;
+  const shared = isModelStation(station.uses) ? settings.filter(({ name }) => name.startsWith(`budget.${engine}.`) || name === 'maxRounds')
+    .map(setting => setting.name === 'maxRounds' && visit?.maxRounds && visit.maxRounds !== setting.value
+      ? { ...setting, value: visit.maxRounds, path: 'raised by factory resume' } : setting) : [];
+  const shown = [...own, ...shared];
+  if (!shown.length) return '';
+  const changeOf = ({ station: id, name }) => changes.find(change => change.station === id && change.name === name);
+  const text = station.instructions ? `<details class="evidence"><summary>Station instructions</summary><pre tabindex="0">${html(station.instructions)}</pre></details>` : '';
   return `<details class="knobs" open><summary>${machine ? 'Ran with' : 'Settings'}</summary>
-    <ul class="knob-grid">${knobs.map(knob => card(knob, html)).join('')}</ul><p class="knob-note">${html(note)}</p></details>`;
+    <ul class="knob-grid">${shown.map(setting => card(setting, changeOf(setting), html)).join('')}</ul></details>${text}`;
 }

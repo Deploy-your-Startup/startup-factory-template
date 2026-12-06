@@ -240,10 +240,10 @@ function writeDiscoveryTask(attempt, day, config, report, focus) {
   return task;
 }
 
-async function runDiscoveryTask({ task, engine, model, budget, rounds, expectedRevision, onProgress, outputDirectory }) {
+async function runDiscoveryTask({ task, engine, model, tuning, budget, rounds, expectedRevision, onProgress, outputDirectory }) {
   const { runLoop } = await import("./run-local.mjs");
   const result = await runLoop({
-    projectName: "startup-factory", taskDirectory: task, engineName: engine.name, model,
+    projectName: "startup-factory", taskDirectory: task, engineName: engine.name, model, tuning,
     configuration: budget ? configWithBudget(loadConfig("startup-factory"), budget) : undefined,
     rounds, expectedRevision, onProgress, outputDirectory, publish: false,
   });
@@ -295,7 +295,7 @@ export async function generateDiscoveryPreview({ options = {}, prepared, directo
   json(join(work, "research.json"), report);
   const task = writeDiscoveryTask(work, day, config, report, focus);
   const result = await runDiscoveryTask({
-    task, engine, model: options.model, budget: options.budget, rounds, expectedRevision: revision, onProgress,
+    task, engine, model: options.model, tuning: options.tuning, budget: options.budget, rounds, expectedRevision: revision, onProgress,
     outputDirectory: join(work, "runner"),
   });
   const archiveStarted = performance.now();

@@ -10,29 +10,13 @@ import { feedbackDocument, problemSignature, problemSummary } from "./feedback.m
 import { openBrief } from "./factory-feature.mjs";
 import { publish, publishJson, visitName } from "./factory-handoffs.mjs";
 import { proveScenarios } from "./factory-scenarios.mjs";
-import { resolveEngine, validatePatch } from "./lib.mjs";
+import { tuneStation } from "./factory-settings.mjs";
+import { validatePatch } from "./lib.mjs";
 import { openSession } from "./run-session.mjs";
 
 const sha256 = (content) => createHash("sha256").update(content).digest("hex");
 const file = (label, path) => ({ label, path });
 const seconds = (milliseconds) => (milliseconds / 1000).toFixed(1) + " s";
-
-// --engine and --model override the playbook for one run. A station's model
-// belongs to the station's engine, so it does not follow a run to another one.
-export function chooseModel(options = {}, station = {}) {
-  const engine = options.engine ?? station.engine;
-  const ownModel = options.engine && options.engine !== station.engine ? undefined : station.model;
-  return {
-    engine, model: options.model ?? ownModel,
-    source: options.engine || options.model ? "run option" : station.engine || station.model ? "factory.yaml" : "Sprowi config",
-  };
-}
-
-function stationEngine(context, station) {
-  const { engine: name, model, source } = chooseModel(context.run.overrides, station);
-  const engine = resolveEngine(context.line.config, name);
-  return { engine: { ...engine, ...(model ? { model } : {}) }, machine: { engine: engine.name, model: model ?? engine.model, source } };
-}
 
 function openLine(context) {
   if (context.line) return context.line;
@@ -90,8 +74,8 @@ function recordCall({ directory }, visit, result) {
 
 function startModel(context, visit) {
   const station = context.run.definition.stations[visit.station];
-  const { session } = openLine(context);
-  const { engine, machine } = stationEngine(context, station);
+  const { session, config } = openLine(context);
+  const { engine, machine } = tuneStation(config, context.run.overrides, station);
   visit.machine = machine;
   visit.maxRounds = context.run.work.maxRounds;
   context.checkpoint();
