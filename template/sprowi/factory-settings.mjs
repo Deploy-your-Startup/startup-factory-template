@@ -25,18 +25,20 @@ export function chooseModel(options = {}, station = {}) {
 }
 
 // What a station adds to the engine it runs on. Settings it leaves out keep the hub's value.
-export function stationTuning({ effort, maxSteps, instructions } = {}) {
+// skills: the pinned copies of the skills the station names.
+export function stationTuning({ effort, maxSteps, instructions } = {}, skills = []) {
   return {
     ...(effort === undefined ? {} : { reasoningEffort: effort }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(instructions === undefined ? {} : { instructions }),
+    ...(skills.length ? { skills } : {}),
   };
 }
 
 // The engine a model station calls, and what its visit records about it.
-export function tuneStation(config, overrides, station) {
+export function tuneStation(config, overrides, station, skills) {
   const { engine: name, model, source } = chooseModel(overrides, station);
-  const engine = { ...resolveEngine(config, name), ...(model ? { model } : {}), ...stationTuning(station) };
+  const engine = { ...resolveEngine(config, name), ...(model ? { model } : {}), ...stationTuning(station, skills) };
   if (engine.name === "claude" && engine.reasoningEffort === "none") {
     throw new Error((station.label ?? "Model station") + ": claude has no effort none. Use low, medium, high, xhigh or max.");
   }
@@ -44,7 +46,8 @@ export function tuneStation(config, overrides, station) {
     engine,
     machine: {
       engine: engine.name, model: engine.model, effort: engine.reasoningEffort ?? null,
-      maxSteps: stepEngines.includes(engine.name) ? engine.maxSteps ?? config.limits.maxSteps : null, source,
+      maxSteps: stepEngines.includes(engine.name) ? engine.maxSteps ?? config.limits.maxSteps : null,
+      ...(station.skills ? { skills: station.skills } : {}), source,
     },
   };
 }
@@ -53,8 +56,8 @@ export function tuneStation(config, overrides, station) {
 // values are known. profile: the project's part of it. commandsPath: the file
 // that defines the checks, enginePath the one with the default engine when it is
 // not the Sprowi configuration. documents: texts the models read, as { name, label,
-// path, content }.
-export function describeSettings({ workflow, definition, config, profile, overrides = {}, enginePath, commandsPath = hubConfig, documents = [] }) {
+// path, content }. skills: the resolved skills of all stations.
+export function describeSettings({ workflow, definition, config, profile, overrides = {}, enginePath, commandsPath = hubConfig, documents = [], skills = [] }) {
   const base = "workflows." + workflow;
   const stations = Object.entries(definition?.stations ?? {});
   const values = [];
@@ -88,6 +91,9 @@ export function describeSettings({ workflow, definition, config, profile, overri
         own("maxSteps", "Steps per call", config ? machine.maxSteps : station.maxSteps, station.maxSteps ? at + "maxSteps" : hub((values) => values.limits?.maxSteps));
       }
       if (station.instructions) own("instructions", "Station instructions", preview(station.instructions), at + "instructions", station.instructions);
+    }
+    if (station.skills) {
+      own("skills", "Skills", station.skills, at + "skills", JSON.stringify(station.skills.map((name) => [name, skills.find((skill) => skill.name === name)?.digest])));
     }
     if (station.uses === "sprowi.verify" || loopStations.includes(station.uses)) {
       const checks = station.checks ?? (config ? Object.keys(config.acceptanceCommands) : null);
@@ -179,7 +185,7 @@ export function changeText({ name, from, to }) {
   if (Array.isArray(from) && Array.isArray(to)) {
     const moved = [...to.filter((item) => !from.includes(item)).map((item) => "+" + item),
       ...from.filter((item) => !to.includes(item)).map((item) => "−" + item)];
-    return moved.join(", ") || (name === "line" ? "other routes" : "other commands or order");
+    return moved.join(", ") || ({ line: "other routes", skills: "text changed" }[name] ?? "other commands or order");
   }
   const [before, after] = [from, to].map((value) => settingText({ name, value }));
   return before === after ? "text changed" : before + " → " + after;

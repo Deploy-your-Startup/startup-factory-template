@@ -238,11 +238,12 @@ test("GIVEN model settings on the wrong station or an unknown budget WHEN checki
   const original = readFileSync(f.playbook, "utf8");
   const cases = [
     [original.replace("uses: discovery.research\n", "uses: discovery.research\n        model: claude-opus-5-5\n"),
-      /workflows\.discovery\.stations\.research: only model stations take engine, model, effort, maxSteps, instructions/],
+      /workflows\.discovery\.stations\.research: only model stations take engine, model, effort, maxSteps, instructions, skills/],
     [original.replace("engine: claude", "engine: gemini"), /workflows\.discovery\.stations\.proposals\.engine: use one of claude, codex, opencode, copilot/],
     [original.replace("engine: claude", "engine: claude\n        effort: none"), /stations\.proposals\.effort: use one of low, medium, high, xhigh, max/],
     [original.replace("engine: claude", "engine: codex\n        maxSteps: 20"), /stations\.proposals\.maxSteps: codex has no step limit/],
     [original.replace("engine: claude", "engine: claude\n        instructions: ' '"), /stations\.proposals\.instructions: expected a text/],
+    [original.replace("engine: claude", "engine: claude\n        skills: [../secrets]"), /stations\.proposals\.skills: list 1–8 skill names/],
     [original.replace("claude: { costUsd: 3 }", "claude: { dollars: 3 }"), /workflows\.discovery\.budget\.claude: unknown field dollars/],
     [original.replace("claude: { costUsd: 3 }", "claude: { costUsd: 0 }"), /workflows\.discovery\.budget\.claude\.costUsd: expected a number above 0/],
   ];

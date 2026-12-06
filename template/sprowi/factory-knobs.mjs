@@ -31,6 +31,9 @@ const art = {
   sheet() {
     return `<path class="face" d="M14 6h34l14 14v50H14z"/><path class="stroke" d="M48 6v14h14"/>${[32, 42, 52].map((y, k) => `<path class="${k ? 'stroke' : 'hotline'}" d="M22 ${y}h${k === 2 ? 18 : 32}"/>`).join('')}`;
   },
+  book() {
+    return `<path class="face" d="M8 16q15-7 30 2q15-9 30-2v44q-15-7-30 2q-15-9-30-2z"/><path class="stroke" d="M38 18v44"/><path class="hotline" d="M16 28q8-3 15 1M16 38q8-3 15 1"/><path class="stroke" d="M45 29q7-4 15-1M45 39q7-4 15-1"/>`;
+  },
   counter(value) {
     return String(value).padStart(2, '0').slice(-2).split('').map((digit, k) =>
       `<rect class="face" x="${10 + k * 30}" y="14" width="26" height="48" rx="5"/><text class="digit" x="${23 + k * 30}" y="48" text-anchor="middle">${digit}</text>`).join('');
@@ -44,6 +47,7 @@ function drawing({ name, value }) {
   if (name === 'maxRounds') return art.counter(value ?? 0);
   if (name === 'checks') return art.list();
   if (name === 'instructions') return art.sheet();
+  if (name === 'skills') return art.book();
   return art.gauge();
 }
 
@@ -67,7 +71,7 @@ export function renderKnobs(station, { html, settings, changes = [], visit }) {
   if (!station) return '';
   const machine = visit?.machine;
   const own = settings.filter(setting => setting.station === station.id).map(setting =>
-    machine?.[setting.name] === undefined || machine[setting.name] === setting.value ? setting
+    machine?.[setting.name] === undefined || String(machine[setting.name]) === String(setting.value) ? setting
       : { ...setting, value: machine[setting.name], path: machine.source === 'run option' ? '--' + setting.name : setting.path });
   const engine = own.find(({ name }) => name === 'engine')?.value;
   const shared = isModelStation(station.uses) ? settings.filter(({ name }) => name.startsWith(`budget.${engine}.`) || name === 'maxRounds')

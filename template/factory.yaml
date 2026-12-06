@@ -68,6 +68,7 @@ workflows:
         crew: ai
         engine: claude
         model: claude-haiku-5-5
+        skills: [deploy-your-startup]
         on:
           patched: { to: verify, artifact: Candidate patch }
           failed: { to: stop, artifact: Build failure }

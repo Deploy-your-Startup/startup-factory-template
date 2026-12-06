@@ -38,10 +38,10 @@ where the line loses time, money or quality, turn one knob, compare.
 
 | Area | Today | Missing |
 |---|---|---|
-| Knobs | engine, model, reasoning effort, step limit, instructions, checks, budget and rounds at their station; one view of all settings with the place that sets them; what changed since the previous run | skills, which the sandbox does not load; versions of the agent CLIs in the sandbox images |
+| Knobs | engine, model, reasoning effort, step limit, instructions, skills, checks, budget and rounds at their station; one view of all settings with the place that sets them; what changed since the previous run | versions of the agent CLIs in the sandbox images |
 | Artifacts | every handoff is a file with a digest; inputs link to the visit that made them; difference between rounds | the rounds inside the one-station `sprowi.feature` line |
 | Measurements | time, model calls, tokens and cost per visit, station and round; waiting time apart; unknown shown as unknown | none known |
-| Comparison | a fingerprint of the settings per run; results, time and cost per verified patch and the stations that stop or send back work, for each set of settings of a startup's feature line | Discovery runs |
+| Comparison | a fingerprint of the settings per run; results, time and cost per verified patch and the stations that stop or send back work, for each set of settings of each line of a startup | Discovery runs |
 
 Update this table with the change that closes a gap.
 

@@ -8,7 +8,7 @@ import { emptyUsage, resolvePinnedCli, sandboxProxyEnvironment } from "../lib.mj
 // which is also how OpenCode names the provider to configure. Everything after
 // the first segment is forwarded verbatim as the model id, so a gateway route
 // has to be spelled the way that endpoint expects.
-export function writeRuntimeConfig(path, config, engine) {
+export function writeRuntimeConfig(path, config, engine, skillsDirectory) {
   const [providerName, ...modelParts] = engine.model.split("/");
   const modelId = modelParts.join("/");
   const useResponsesApi = engine.upstreamUrl.endsWith("/responses");
@@ -61,7 +61,10 @@ export function writeRuntimeConfig(path, config, engine) {
             task: "deny",
             webfetch: "deny",
             websearch: "deny",
-            external_directory: "deny",
+            // The station's skills are the only files outside the workspace.
+            external_directory: skillsDirectory
+              ? { "*": "deny", [`${skillsDirectory}/*`]: "allow" }
+              : "deny",
           },
         },
       },
@@ -69,9 +72,9 @@ export function writeRuntimeConfig(path, config, engine) {
   );
 }
 
-export async function run({ config, engine, prompt, workspace, outputDirectory }) {
+export async function run({ config, engine, prompt, workspace, outputDirectory, skillsDirectory }) {
   const runtimeConfigPath = "/tmp/opencode.json";
-  writeRuntimeConfig(runtimeConfigPath, config, engine);
+  writeRuntimeConfig(runtimeConfigPath, config, engine, skillsDirectory);
 
   const eventsFile = createWriteStream(`${outputDirectory}/events.ndjson`, {
     flags: "wx",

@@ -25,7 +25,7 @@ test("GIVEN a line with three rounds WHEN it ends THEN every input names the vis
   }
   const visit = (id) => run.visits[id - 1];
   assert.deepEqual(kinds(visit(6).inputs), ["evidence@5"], "The first rework gets the failed check.");
-  assert.deepEqual(kinds(visit(7).inputs).slice(-2), ["candidate@4", "feedback@6"]);
+  assert.deepEqual(kinds(visit(7).inputs).slice(-3), ["candidate@4", "feedback@6", "skill@1"]);
   assert.deepEqual(kinds(visit(10).inputs), ["review@9"], "The second rework gets the findings.");
   assert.deepEqual(kinds(visit(11).outputs), ["candidate@11", "changes@11"]);
   assert.deepEqual(kinds(visit(14).inputs), ["candidate@11", "evidence@12", "review@13"], "Only proof of the final patch is handed off.");

@@ -43,7 +43,13 @@ writeFileSync(${JSON.stringify(scriptPath)}, JSON.stringify(script));
 const option = (name) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null;
 const [model, effort, maxSteps] = ["--model", "--effort", "--max-turns"].map(option);
 const diff = execFileSync("git", ["diff", "HEAD"], { encoding: "utf8" });
-appendFileSync(${JSON.stringify(join(f.root, "calls.log"))}, JSON.stringify({ mode, model, effort, maxSteps, prompt, diff }) + "\\n");
+// Like a real engine, it opens the skill files its prompt names.
+const skills = [...prompt.matchAll(/^  (\\/.+\\/skills\\/([a-z0-9-]+))\\/SKILL\\.md$/gm)].map(([, folder, name]) => ({
+  name, files: Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+    .map((entry) => [(entry.parentPath + "/" + entry.name).slice(folder.length + 1), readFileSync(entry.parentPath + "/" + entry.name, "utf8")])),
+  offered: readdirSync(dirname(folder)),
+}));
+appendFileSync(${JSON.stringify(join(f.root, "calls.log"))}, JSON.stringify({ mode, model, effort, maxSteps, skills, prompt, diff }) + "\\n");
 for (const [path, content] of Object.entries(step.files ?? {})) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);

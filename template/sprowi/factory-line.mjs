@@ -11,6 +11,8 @@ import { openBrief } from "./factory-feature.mjs";
 import { publish, publishJson, visitName } from "./factory-handoffs.mjs";
 import { proveScenarios } from "./factory-scenarios.mjs";
 import { tuneStation } from "./factory-settings.mjs";
+import { openSkills } from "./factory-skills.mjs";
+import { workflowKind } from "./factory-definition.mjs";
 import { validatePatch } from "./lib.mjs";
 import { openSession } from "./run-session.mjs";
 
@@ -75,7 +77,7 @@ function recordCall({ directory }, visit, result) {
 function startModel(context, visit) {
   const station = context.run.definition.stations[visit.station];
   const { session, config } = openLine(context);
-  const { engine, machine } = tuneStation(config, context.run.overrides, station);
+  const { engine, machine } = tuneStation(config, context.run.overrides, station, openSkills(context.run, context.directory, station));
   visit.machine = machine;
   visit.maxRounds = context.run.work.maxRounds;
   context.checkpoint();
@@ -269,7 +271,7 @@ export function handOffCandidate(context, visit) {
 
 // Where a stopped run continues, or why it cannot.
 export function resumePoint(run) {
-  if (run.workflow !== "feature" || !["failed", "interrupted"].includes(run.status)) return null;
+  if (workflowKind(run.definition) !== "feature" || !["failed", "interrupted"].includes(run.status)) return null;
   const stations = run.definition.stations;
   const last = run.visits.findLast((visit) => stations[visit.station]?.uses !== "factory.stop");
   const station = stations[last?.station];
