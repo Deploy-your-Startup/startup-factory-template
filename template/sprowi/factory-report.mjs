@@ -217,12 +217,12 @@ function durationLabel(milliseconds) {
 }
 
 // A sum with gaps is a lower bound. Without any value there is nothing to show.
-const atLeast = (value, missing, total) => !missing ? value : missing >= total ? 'unknown' : `at least ${value}`;
-const tokensLabel = usage => atLeast(numbers.format(usage.tokens), usage.unreported, usage.calls);
-const costLabel = usage => atLeast(`${usage.costUsd.toFixed(2)} USD`, usage.unreported + usage.unpriced, usage.calls);
+const atLeast = (value, missing, known) => !missing ? value : known ? `at least ${value}` : 'unknown';
+const tokensLabel = usage => atLeast(numbers.format(usage.tokens), usage.unreported, usage.tokens);
+const costLabel = usage => atLeast(`${usage.costUsd.toFixed(2)} USD`, usage.unreported + usage.unpriced, usage.costUsd);
 
 function usageLabel(usage) {
-  if (usage.unreported >= usage.calls) return 'usage unknown';
+  if (usage.unreported && !usage.tokens) return 'usage unknown';
   return `${tokensLabel(usage)} tokens · ${costLabel(usage).replace('unknown', 'cost unknown')}`;
 }
 
@@ -308,7 +308,8 @@ function renderMeasurements(scene, run) {
   if (!scene.visits.length) return '';
   const measured = measureRun(run);
   const longest = Math.max(1, ...measured.stations.map(({ workingMs }) => workingMs));
-  const time = ({ workingMs, waitingMs, untimed, visits }) => atLeast(durationLabel(workingMs + waitingMs), untimed, visits);
+  const time = ({ workingMs, waitingMs, untimed, open }) => open && !(workingMs + waitingMs) ? 'not finished'
+    : atLeast(durationLabel(workingMs + waitingMs), untimed + open, workingMs + waitingMs);
   const usage = row => row.calls ? `<td>${tokensLabel(row)}</td><td>${costLabel(row)}</td>` : '<td>–</td><td>–</td>';
   const stations = measured.stations.map(row => `<tr><th scope="row">${html(scene.stations.get(row.station)?.label ?? row.station)}</th><td>${row.visits}</td>
     <td>${row.waitingMs ? `${time(row)} waiting` : time(row)}<span class="share" style="width:${(row.workingMs / longest * 100).toFixed(1)}%"></span></td>${usage(row)}</tr>`).join('');
@@ -316,7 +317,7 @@ function renderMeasurements(scene, run) {
     <td>${time(row)}</td>${usage(row)}</tr>`).join('');
   const table = (caption, second, rows) => `<div class="table-scroll"><table><caption>${caption}</caption><thead><tr><th scope="col">${caption === 'By round' ? 'Round' : 'Station'}</th><th scope="col">${second}</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   const facts = [
-    ['Working', atLeast(durationLabel(measured.workingMs), measured.untimed, measured.visits)],
+    ['Working', atLeast(durationLabel(measured.workingMs), measured.untimed, measured.workingMs)],
     measured.waitingMs && ['Waiting for you', durationLabel(measured.waitingMs)],
     measured.pausedMs && ['Stopped before resume', durationLabel(measured.pausedMs)],
     measured.calls && ['Model calls', numbers.format(measured.calls)],
@@ -326,7 +327,7 @@ function renderMeasurements(scene, run) {
   const gaps = [
     measured.unreported && `${plural(measured.unreported, 'model call')} ended without reporting usage.`,
     measured.unpriced && `${plural(measured.unpriced, 'model call')} reported no cost.`,
-    measured.untimed && run.status !== 'running' && run.status !== 'waiting' && `${plural(measured.untimed, 'visit')} ended without a recorded time.`,
+    measured.untimed && `${plural(measured.untimed, 'visit')} ended without a recorded time.`,
   ].filter(Boolean).join(' ');
   return `<section class="measurements" aria-labelledby="measurements-heading"><h2 id="measurements-heading">Time and usage</h2>
     <dl class="facts">${facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl>${gaps ? `<p class="knob-note">${gaps}</p>` : ''}

@@ -40,10 +40,10 @@ export function measureUsage(visits) {
 }
 
 function measureVisits(visits, stations) {
-  const result = { visits: visits.length, workingMs: 0, waitingMs: 0, untimed: 0, ...measureUsage(visits) };
+  const result = { visits: visits.length, workingMs: 0, waitingMs: 0, untimed: 0, open: 0, ...measureUsage(visits) };
   for (const visit of visits) {
     const duration = between(visit.startedAt, visit.finishedAt);
-    if (duration === null) result.untimed += 1;
+    if (duration === null) result[["running", "waiting"].includes(visit.status) ? "open" : "untimed"] += 1;
     else if (humanStations.has(stations[visit.station]?.uses)) result.waitingMs += duration;
     else result.workingMs += duration;
   }

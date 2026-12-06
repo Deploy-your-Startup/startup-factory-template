@@ -1,135 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "./discovery-test-fixture.mjs";
-
-const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
-const scenarios = `# Acceptance tests
-
-## Greeting names the visitor
-
-GIVEN a visitor called Ada
-WHEN the page greets her
-THEN it says "Hello Ada"
-
-## Nobody is greeted by accident [scenario:empty-name]
-
-GIVEN no name
-WHEN the page greets
-THEN it says "Hello"
-`;
-const ids = ["greeting-names-the-visitor", "empty-name"];
-// What the scripted engine writes: the product, and one test per listed tag.
-const greeting = (tags = ids, value = "Hello") => ({ "greeting.txt": `${value}\n`, "cases.json": JSON.stringify(tags) });
-const finding = { rule: "Scope", file: "greeting.txt", problem: "The greeting <b>shouts</b>.", fix: "Use a calm greeting." };
-
-// A startup whose check writes a real JUnit file, and an engine that follows a
-// script: plan, build and review each take the next entry of their list.
-function lineFixture(t, { script = {}, brief = scenarios, report = true, playbook } = {}) {
-  const f = fixture();
-  t.after(f.close);
-  const scriptPath = join(f.root, "script.json");
-  const direct = (steps) => writeFileSync(scriptPath, JSON.stringify({ plan: [], build: [], review: [], ...steps }));
-  direct(script);
-  f.executable("claude", `
-import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-const prompt = process.argv.slice(2).find((value) => value.includes("BEGIN TASK DOCUMENT"));
-const mode = prompt.startsWith("Judge") ? "plan" : prompt.startsWith("Review") ? "review" : "build";
-const script = JSON.parse(readFileSync(${JSON.stringify(scriptPath)}, "utf8"));
-const step = script[mode].shift() ?? {};
-writeFileSync(${JSON.stringify(scriptPath)}, JSON.stringify(script));
-const model = process.argv[process.argv.indexOf("--model") + 1];
-const diff = execFileSync("git", ["diff", "HEAD"], { encoding: "utf8" });
-appendFileSync(${JSON.stringify(join(f.root, "calls.log"))}, JSON.stringify({ mode, model, prompt, diff }) + "\\n");
-for (const [path, content] of Object.entries(step.files ?? {})) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
-}
-if (step.gitConfig) execFileSync("git", ["config", ...step.gitConfig]);
-if (mode !== "build" && !step.silent) {
-  const path = /write your verdict as JSON to (.+)\\nand nothing/.exec(prompt)[1];
-  writeFileSync(path, JSON.stringify({ pass: !step.findings, findings: step.findings ?? [] }));
-}
-if (step.killRunner) {
-  const runs = ${JSON.stringify(join(f.factory, "sprowi/runs/_factory"))};
-  const id = readdirSync(runs).filter((name) => /^\\d{4}-/.test(name)).sort().at(-1);
-  process.kill(JSON.parse(readFileSync(runs + "/" + id + "/run.json", "utf8")).pid, step.killRunner);
-}
-console.log(JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 40, output_tokens: 20 } } }));
-console.log(JSON.stringify({ type: "result", num_turns: 1, total_cost_usd: step.cost ?? 0.25 }));
-`);
-  writeFileSync(join(f.factory, "projects.yaml"), "projects:\n  - name: demo\n    repo: https://github.com/example-owner/demo.git\ntooling: []\n");
-  const project = join(f.factory, "projects/startups/demo");
-  mkdirSync(join(project, "docs"), { recursive: true });
-  writeFileSync(join(project, "docs/testing.md"), "Test what a visitor sees.\n");
-  writeFileSync(join(project, ".gitignore"), "reports/\n");
-  writeFileSync(join(project, "greeting.txt"), "Nothing yet\n");
-  writeFileSync(join(project, "startup-interface.yaml"), `version: 1
-resources:
-  testing.review-policy: { path: docs/testing.md }
-actions:
-  checks.lint: { argv: [node, lint.mjs] }
-  checks.test: { argv: [node, check.mjs]${report ? ", report: reports/junit.xml" : ""} }
-`);
-  writeFileSync(join(project, "lint.mjs"), "console.log('lint is clean');\n");
-  writeFileSync(join(project, "check.mjs"), `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-if (!/^Hello/.test(readFileSync("greeting.txt", "utf8"))) { console.error("Expected a greeting, got none"); process.exit(1); }
-const file = process.cwd() + "/greeting.test.mjs";
-const cases = existsSync("cases.json") ? JSON.parse(readFileSync("cases.json", "utf8")) : [];
-mkdirSync("reports", { recursive: true });
-writeFileSync("reports/junit.xml", '<testsuites><testsuite name="greeting">' + cases.map((id) => id.startsWith("skip:")
-  ? '<testcase name="[scenario:' + id.slice(5) + ']" file="' + file + '"><skipped/></testcase>'
-  : '<testcase name="greets [scenario:' + id + ']" file="' + file + '"/>').join("") + "</testsuite></testsuites>");
-`);
-  if (playbook) writeFileSync(join(project, "factory.yaml"), playbook(readFileSync(join(f.factory, "factory.yaml"), "utf8")));
-  const projectGit = (...args) => f.git("-C", project, ...args);
-  projectGit("init", "-q");
-  projectGit("add", ".");
-  projectGit("commit", "-qm", "initial demo");
-  const task = join(f.factory, "sprowi/tasks/demo/001-greeting");
-  mkdirSync(task, { recursive: true });
-  writeFileSync(join(task, "task.md"), "# Greet visitors\n\nGreet a visitor by name.\n");
-  if (brief) writeFileSync(join(task, "acceptance-tests.md"), brief);
-
-  const runs = join(f.factory, "sprowi/runs/_factory");
-  const command = (...args) => f.sprowi(["factory", ...args]);
-  const read = () => {
-    const id = readdirSync(runs).filter((name) => /^\d{4}-/.test(name)).sort().at(-1);
-    const directory = join(runs, id);
-    return { id, directory, run: readJson(join(directory, "run.json")), html: readFileSync(join(directory, "report.html"), "utf8") };
-  };
-  return {
-    ...f, project, projectGit, direct, command, read,
-    start: (...args) => command("run", "feature", "--for", "demo", "--task", "001-greeting", ...args),
-    calls: () => existsSync(join(f.root, "calls.log"))
-      ? readFileSync(join(f.root, "calls.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [],
-  };
-}
-
-const stations = (run) => run.visits.map(({ station }) => station);
-
-async function succeed(promise) {
-  const result = await promise;
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  return result;
-}
-
-async function refuse(promise, reason) {
-  const result = await promise;
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  if (reason) assert.match(result.stderr, reason);
-  return result;
-}
-
-// Prepares the brief, approves it and returns the run as it ended.
-async function approved(f, outcome = succeed, reason) {
-  await succeed(f.start());
-  const result = await outcome(f.command("approve", f.read().id), reason);
-  return { ...f.read(), result };
-}
+import { approved, finding, greeting, ids, lineFixture, measurements, readJson, refuse, stations, succeed, visitPanel } from "./factory-line-test-fixture.mjs";
 
 test("GIVEN a brief with scenarios WHEN the owner approves it THEN every station leaves its evidence and the patch is ready", async (t) => {
   const f = lineFixture(t, { script: { build: [{ files: greeting() }] } });
@@ -141,6 +14,7 @@ test("GIVEN a brief with scenarios WHEN the owner approves it THEN every station
   assert.ok(prepared.stdout.includes(`factory approve ${waiting.id}`));
   assert.ok(waiting.html.includes(`factory approve ${waiting.id}`), "The report shows the next command.");
   assert.match(waiting.html, /To prove/);
+  assert.match(measurements(waiting.html), /Approve the brief 1 not finished/);
 
   const approval = await succeed(f.command("approve", waiting.id));
   const { run, html, directory, id } = f.read();
@@ -220,8 +94,10 @@ test("GIVEN a line that used all its rounds WHEN the owner resumes it THEN the k
   f.direct({ build: [{ files: { "cases.json": JSON.stringify(ids) } }] });
   await refuse(f.command("resume", stopped.id, "--rounds", "9"), /from 1 to 5/);
   await succeed(f.command("resume", stopped.id, "--rounds", "2"));
-  const { run } = f.read();
+  const { run, html } = f.read();
   assert.equal(run.status, "passed");
+  assert.match(visitPanel(html, 4), /1 round<\/strong><code>workflows\./);
+  assert.match(visitPanel(html, stopped.run.visits.length + 1), /3 rounds<[\s\S]*raised by factory resume/);
   assert.deepEqual(stations(run).slice(stopped.run.visits.length), ["implement", "verify", "review", "handoff"]);
   assert.equal(run.resumes.length, 1);
   assert.match(f.calls().filter(({ mode }) => mode === "build")[1].diff, /^\+Hello$/m);
@@ -251,7 +127,10 @@ test("GIVEN a build that used up the budget WHEN the owner resumes THEN a fresh 
   assert.match(readFileSync(join(directory, "result.patch"), "utf8"), /^\+Hello$/m);
 });
 
-for (const [signal, expected] of [["SIGINT", "You stopped the line here."], ["SIGKILL", "The runner stopped before it recorded an outcome."]]) {
+for (const [signal, expected, usage] of [
+  ["SIGINT", "You stopped the line here.", "120 tokens · 0.50 USD"],
+  ["SIGKILL", "The runner stopped before it recorded an outcome.", "at least 60 tokens · at least 0.25 USD"],
+]) {
   test(`GIVEN a runner that receives ${signal} while building WHEN the owner resumes THEN the line continues at the build`, async (t) => {
     const f = lineFixture(t, { script: { build: [{ files: greeting(), killRunner: signal }] } });
     await succeed(f.start());
@@ -262,6 +141,10 @@ for (const [signal, expected] of [["SIGINT", "You stopped the line here."], ["SI
     const stopped = f.read();
     assert.equal(stopped.run.status, "interrupted");
     assert.equal(stopped.run.visits.at(-1).detail, expected);
+    assert.ok(stopped.html.includes(`2 model calls · ${usage}<`), "A call that never reported is unknown, not free.");
+    assert.equal(/1 model call ended without reporting usage\./.test(stopped.html), signal === "SIGKILL");
+    assert.match(measurements(stopped.html), /Waiting for you/);
+    assert.equal(/ended without a recorded time/.test(stopped.html), signal === "SIGKILL");
 
     f.direct({ build: [{ files: greeting() }] });
     await succeed(f.command("resume", id));

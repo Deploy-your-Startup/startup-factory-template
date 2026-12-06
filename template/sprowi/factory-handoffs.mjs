@@ -30,6 +30,8 @@ export const publishJson = (context, visit, { value, ...output }) =>
 export function receivedBy(uses, earlier) {
   const made = earlier.flatMap((visit) => (visit.outputs ?? []).filter((output) => output.from === visit.id));
   const brief = made.filter(({ kind }) => kind === "brief");
+  // Instructions for one kind of reviewer reach nobody else.
+  const task = (own) => brief.filter(({ path }) => path === own || !["brief/review.md", "brief/plan-review.md"].includes(path));
   const last = (kind) => made.findLast((output) => output.kind === kind);
   const some = (...outputs) => outputs.filter(Boolean);
   const candidate = last("candidate");
@@ -38,11 +40,11 @@ export function receivedBy(uses, earlier) {
     .filter((output) => output.kind === kind && output.passed && output.candidate === candidate?.sha256)
     .map((output) => [earlier[output.from - 1].station, output])).values()];
   const inputs = {
-    "sprowi.plan-review": () => brief,
+    "sprowi.plan-review": () => task("brief/plan-review.md"),
     "factory.approval": () => [...brief, ...some(last("plan-review"))],
-    "sprowi.implement": () => [...brief, ...some(candidate, last("feedback"))],
+    "sprowi.implement": () => [...task(), ...some(candidate, last("feedback"))],
     "sprowi.verify": () => some(candidate),
-    "sprowi.review": () => [...brief, ...some(candidate), ...passed("evidence")],
+    "sprowi.review": () => [...task("brief/review.md"), ...some(candidate), ...passed("evidence")],
     "factory.handoff": () => (candidate ? [candidate, ...passed("evidence"), ...passed("review")] : earlier.at(-1)?.outputs ?? []),
   }[uses];
   return inputs ? inputs() : earlier.at(-1)?.outputs ?? [];

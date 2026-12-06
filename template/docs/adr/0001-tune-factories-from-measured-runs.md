@@ -38,9 +38,9 @@ where the line loses time, money or quality, turn one knob, compare.
 
 | Area | Today | Missing |
 |---|---|---|
-| Knobs | engine, model, budget and rounds at model stations; the playbook is stored with the run | checks, instructions, reasoning effort and step limit; a view for the whole line; the round limit after a resume; what changed since the last run |
-| Artifacts | named handoffs; prompts, patches and verdicts as files | links from an input to its source; digests in the report; feedback and check evidence as files; the difference between rounds |
-| Measurements | tokens and cost per model call of a feature line; duration per check | duration per visit and round; waiting time; totals per station; usage of Discovery and interrupted calls |
+| Knobs | engine, model, budget and rounds at model stations, also after a resume; the playbook is stored with the run | checks, instructions, reasoning effort and step limit; a view for the whole line; what changed since the last run |
+| Artifacts | every handoff is a file with a digest; inputs link to the visit that made them; difference between rounds | the rounds inside the one-station `sprowi.feature` line |
+| Measurements | time, model calls, tokens and cost per visit, station and round; waiting time apart; unknown shown as unknown | none known |
 | Comparison | a list of recent runs | settings fingerprint, figures across runs, comparison before and after a change |
 
 Update this table with the change that closes a gap.
