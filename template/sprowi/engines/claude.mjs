@@ -39,6 +39,7 @@ export async function run({ config, engine, prompt, workspace, outputDirectory }
       "--verbose",
       "--model",
       engine.model,
+      ...(engine.reasoningEffort ? ["--effort", engine.reasoningEffort] : []),
       "--max-turns",
       String(config.limits.maxSteps),
       // The microVM is the command boundary, exactly as it is for the other

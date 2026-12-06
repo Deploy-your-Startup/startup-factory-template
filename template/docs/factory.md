@@ -52,6 +52,12 @@ station and by round. Waiting for you is counted apart from working. A model cal
 that was stopped, or an engine that reports no cost, makes the figure "at least"
 or "unknown", never zero.
 
+**Settings** lists everything that shaped the run besides the task and the code:
+stations, models, limits, checks, protected paths and the texts the models read,
+each with its value and the place that sets it. It names what changed since the
+previous run of the same line. The short code is a fingerprint of all values, so
+two runs with the same code ran with the same settings.
+
 ## Run a feature
 
 Create a Sprowi task with a brief and acceptance scenarios. The Factory resolves
@@ -189,12 +195,22 @@ with `costUsd`, `tokens` or `credits`:
         label: Build the change
         engine: claude
         model: claude-haiku-5-5
+        effort: high
+        maxSteps: 60
+        instructions: |
+          Write the failing test first.
 ```
+
+| Setting | Effect |
+|---|---|
+| `effort` | how long the model thinks: `none`, `low`, `medium`, `high`, `xhigh` or `max`; the model has to support the level, and Claude has no `none` |
+| `maxSteps` | ends a call after this many steps, with Claude and OpenCode only |
+| `instructions` | a text every model call of this station gets, in addition to the review instructions and the startup's `AGENTS.md` |
 
 What the YAML leaves out comes from `sprowi/config.default.json`, which also
 holds the credentials' Keychain services. `--engine` and `--model` override the
-YAML for one run. Each model station's details show the settings it ran with
-and the YAML path that sets them.
+YAML for one run. Each station's details show the settings it ran with
+and the place that sets them.
 Run `./scripts/sprowi.sh factory check` after editing it. The Factory records
 the resolved graph and visits in `sprowi/runs/_factory/<run-id>/`. The current
 hall refreshes as the host records each visit. For any previous run, rebuild
@@ -203,3 +219,25 @@ the same report from its recorded data:
 ```bash
 ./scripts/sprowi.sh factory report <run-id> --open
 ```
+
+## Find out whether a change helped
+
+Change one setting, commit it in the startup and look at the difference before
+the next run:
+
+```bash
+./scripts/sprowi.sh factory check --for <startup>
+```
+
+After some runs, open the startup's hall. **Compare settings** has one row per
+set of settings, the latest first, with what changed since the row below:
+
+- how many runs ended with a verified patch, and how many in the first round
+- the rounds, the working time and the cost per verified patch
+- the station that stopped most runs, and the one that sent most work back
+
+Time and cost include the runs that failed or were interrupted, because they are
+part of the price of a patch. A run that still works or waits for you does not
+count yet. Every figure shows the number of runs behind it. A few runs prove
+little, and an easy task makes any settings look good, so compare similar tasks.
+Discovery runs record their settings but are not compared.

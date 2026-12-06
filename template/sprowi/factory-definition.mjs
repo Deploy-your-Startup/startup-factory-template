@@ -23,6 +23,7 @@ const handlers = {
   "factory.handoff": { receives: ["patch"], outcomes: {} },
   "factory.stop": { receives: ["failure", "problem"], outcomes: {} },
 };
+export const isModelStation = (uses) => Boolean(handlers[uses]?.model);
 export const stationIcons = ["draft", "scan", "stamp", "build", "flask", "lens", "shield", "wrench", "launch", "stop", "package"];
 
 function yq(input, expression, source) {
@@ -95,14 +96,29 @@ function validateBudget(budget, location) {
   }
 }
 
+const modelSettings = ["engine", "model", "effort", "maxSteps", "instructions"];
+const efforts = ["none", "low", "medium", "high", "xhigh", "max"];
+// Codex and Copilot have no option that ends a call after a number of steps.
+export const stepEngines = ["claude", "opencode"];
+
 function validateModelSettings(station, location) {
-  if (station.engine === undefined && station.model === undefined) return;
-  if (!handlers[station.uses].model) throw new Error(location + ": only model stations take engine or model.");
+  if (modelSettings.every((key) => station[key] === undefined)) return;
+  if (!handlers[station.uses].model) throw new Error(location + ": only model stations take " + modelSettings.join(", ") + ".");
   if (station.engine !== undefined && !ENGINES.includes(station.engine)) {
     throw new Error(location + ".engine: use one of " + ENGINES.join(", ") + ".");
   }
   if (station.model !== undefined && (typeof station.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(station.model))) {
     throw new Error(location + ".model: expected a model name of 1–120 characters.");
+  }
+  const { engine, effort, maxSteps, instructions } = station;
+  const levels = engine === "claude" ? efforts.slice(1) : efforts;
+  if (effort !== undefined && !levels.includes(effort)) throw new Error(location + ".effort: use one of " + levels.join(", ") + ".");
+  if (maxSteps !== undefined) {
+    if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 500) throw new Error(location + ".maxSteps: expected an integer from 1 to 500.");
+    if (engine && !stepEngines.includes(engine)) throw new Error(location + ".maxSteps: " + engine + " has no step limit. Use a budget.");
+  }
+  if (instructions !== undefined && (typeof instructions !== "string" || !instructions.trim() || instructions.length > 8000)) {
+    throw new Error(location + ".instructions: expected a text of 1–8000 characters.");
   }
 }
 
@@ -139,7 +155,7 @@ function validateWorkflow(workflow, path) {
   for (const [id, station] of Object.entries(stations)) {
     const location = path + ".stations." + id;
     if (!identifier.test(id)) throw new Error(location + ": invalid station ID.");
-    requireShape(station, ["uses", "label", "crew", "look", "engine", "model", "checks", "on"], location);
+    requireShape(station, ["uses", "label", "crew", "look", ...modelSettings, "checks", "on"], location);
     if (!Object.hasOwn(handlers, station.uses)) throw new Error(location + ": unknown handler " + station.uses + ".");
     validateModelSettings(station, location);
     validateChecks(station, location);

@@ -358,8 +358,12 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
   function runEngine(engine, mode, call, extraArguments, context = {}) {
     const budget = remainingEngine(engine, usages.filter((usage) => usage.engine === engine.name));
     if (!budget) return { ok: false, reason: BUDGET_USED, limitReached: true };
-    const { name, ...settings } = budget;
-    writeConfig(effectiveConfigPath, { ...config, ...context, engine: name, engines: { ...config.engines, [name]: settings } });
+    // A Factory station can bring its own step limit and instructions.
+    const { name, maxSteps = config.limits.maxSteps, instructions, ...settings } = budget;
+    writeConfig(effectiveConfigPath, {
+      ...config, ...context, instructions, limits: { ...config.limits, maxSteps },
+      engine: name, engines: { ...config.engines, [name]: settings },
+    });
     const callOutput = join(output, call);
     const result = run(
       "sbx",

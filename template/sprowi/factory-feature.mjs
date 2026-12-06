@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveEngine, resolveProject, validateConfig } from "./lib.mjs";
+import { hubRoot, isSafeRepositoryPath, mergeConfig, readJson, resolveProject, validateConfig } from "./lib.mjs";
 import { configWithBudget, loadFactoryYaml, parseFactoryYaml } from "./factory-definition.mjs";
 import { readScenarios } from "./factory-scenarios.mjs";
+import { describeSettings, stationTuning, tuneStation } from "./factory-settings.mjs";
 
 const interfaceFile = "startup-interface.yaml";
 const projectId = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -74,9 +75,11 @@ function readStartupInterface(project) {
   return { resources, setupCommands, acceptanceCommands, testReports };
 }
 
+const profilePath = (project) => "sprowi/projects/" + project.name + ".json";
+
 function configuration(project, manifest, budget) {
   const defaults = readJson(join(hubRoot, "sprowi/config.default.json"));
-  const profile = join(hubRoot, "sprowi/projects", project.name + ".json");
+  const profile = join(hubRoot, profilePath(project));
   if (!manifest && !existsSync(profile)) {
     throw new Error(project.name + ": add " + interfaceFile + " to enable Factory feature runs.");
   }
@@ -146,6 +149,55 @@ function resolveLine(definition, config, project, acceptanceTests) {
   return scenarios;
 }
 
+// The reviewer follows the task's own instructions, else the project's, else the hub's.
+function reviewInstructions(project, task) {
+  const path = [
+    ...(task ? ["sprowi/tasks/" + project.name + "/" + task + "/review.md"] : []),
+    "sprowi/projects/" + project.name + ".review.md",
+    "sprowi/review.default.md",
+  ].find((name) => existsSync(join(hubRoot, name)) && lstatSync(join(hubRoot, name)).isFile());
+  return { path, content: path ? readFileSync(join(hubRoot, path), "utf8") : "" };
+}
+
+// Often one of the two files is a link to the other.
+function repositoryInstructions(project) {
+  const path = ["AGENTS.md", "CLAUDE.md"].find((name) => /^100/.test(git(project.path, ["ls-tree", project.revision, "--", name])));
+  return path && { path, content: readBlob(project, path) };
+}
+
+const planInstructions = "sprowi/plan-review.default.md";
+const reviewsPlan = (definition) => Object.values(definition?.stations ?? {}).some((station) => station.uses === "sprowi.plan-review");
+
+// Everything that shapes a run besides its task and the startup's code.
+function featureSettings({ project, manifest, config, definition, overrides, review }) {
+  const profile = join(hubRoot, profilePath(project));
+  const policy = manifest?.resources["testing.review-policy"];
+  const product = manifest?.resources["product.context"];
+  const agents = repositoryInstructions(project);
+  const own = (path) => project.name + "/" + path;
+  return describeSettings({
+    workflow: "feature", definition, config, overrides,
+    profile: existsSync(profile) ? { path: profilePath(project), values: readJson(profile) } : undefined,
+    commandsPath: manifest ? own(interfaceFile) : profilePath(project),
+    documents: [
+      review.content && { name: "review", label: "Review instructions", ...review },
+      reviewsPlan(definition) && { name: "plan-review", label: "Plan review instructions", path: planInstructions, content: readFileSync(join(hubRoot, planInstructions)) },
+      policy && { name: "policy", label: "Testing policy", path: own(policy.path), content: policy.content },
+      product && { name: "product", label: "Product context", path: own(product.path), content: product.content },
+      agents && { name: "agents", label: "Repository instructions", path: own(agents.path), content: agents.content },
+    ].filter(Boolean),
+  });
+}
+
+// The settings the next run of a startup would get, without preparing one.
+export function nextFeatureSettings(name, definition) {
+  const project = checkout(name);
+  const manifest = readStartupInterface(project);
+  const config = configuration(project, manifest, definition.budget);
+  resolveLine(definition, config, project, "");
+  return featureSettings({ project, manifest, config, definition, overrides: {}, review: reviewInstructions(project) });
+}
+
 export function prepareFeature(options, directory) {
   if (!taskId.test(options.task ?? "")) throw new Error("Choose a Sprowi task with --task <task>.");
   const project = checkout(options.for ?? "");
@@ -174,20 +226,15 @@ export function prepareFeature(options, directory) {
     copied.push(name);
   }
 
-  const review = [
-    join(source, "review.md"),
-    join(hubRoot, "sprowi/projects", project.name + ".review.md"),
-    join(hubRoot, "sprowi/review.default.md"),
-  ].find((path) => existsSync(path) && lstatSync(path).isFile());
+  const review = reviewInstructions(project, options.task);
   const policy = manifest?.resources["testing.review-policy"];
-  const reviewText = review ? readFileSync(review, "utf8") : "";
   const policyText = policy ? "\n\n## Startup testing policy\n\n" + policy.content.trim() + "\n" : "";
-  if (reviewText || policyText) {
-    writePrivate(join(target, "review.md"), reviewText + policyText);
+  if (review.content || policyText) {
+    writePrivate(join(target, "review.md"), review.content + policyText);
     copied.push("review.md");
   }
-  if (Object.values(options.definition?.stations ?? {}).some((station) => station.uses === "sprowi.plan-review")) {
-    writePrivate(join(target, "plan-review.md"), readFileSync(join(hubRoot, "sprowi/plan-review.default.md"), "utf8") + policyText);
+  if (reviewsPlan(options.definition)) {
+    writePrivate(join(target, "plan-review.md"), readFileSync(join(hubRoot, planInstructions), "utf8") + policyText);
     copied.push("plan-review.md");
   }
   const acceptanceTests = join(target, config.inputFiles.acceptanceTests);
@@ -199,8 +246,7 @@ export function prepareFeature(options, directory) {
     project: project.name, revision: project.revision, task: options.task, title: heading?.slice(0, 120) ?? options.task,
     provenance: project.name + " · " + project.revision.slice(0, 12) + " · " + sources +
       " · checks: " + Object.keys(config.acceptanceCommands).join(", "),
-    engine: options.engine, model: options.model,
-    machine: { engine: resolveEngine(config, options.engine).name, model: options.model ?? resolveEngine(config, options.engine).model },
+    settings: featureSettings({ project, manifest, config, definition: options.definition, overrides: options.overrides, review }),
     configDigest: digest(JSON.stringify(config)),
     scenarios,
     inputNames,
@@ -222,8 +268,11 @@ export function openBrief(brief, directory, budget) {
   return { project, config, taskDirectory };
 }
 
-export async function buildFeature(brief, directory, { rounds, budget, onProgress }) {
+// A station that builds, checks and reviews on its own.
+export async function buildFeature(brief, directory, { station, overrides, rounds, budget, onStart, onProgress }) {
   const { project, config, taskDirectory } = openBrief(brief, directory, budget);
+  const { engine, machine } = tuneStation(config, overrides, station);
+  onStart(machine);
   const { runLoop } = await import("./run-local.mjs");
   let reviewedRound;
   const progress = (event) => {
@@ -233,7 +282,7 @@ export async function buildFeature(brief, directory, { rounds, budget, onProgres
   const outputDirectory = join(directory, "implementation");
   const result = await runLoop({
     projectName: project.name, taskDirectory, rounds, onProgress: progress, outputDirectory,
-    engineName: brief.engine, model: brief.model, publish: false,
+    engineName: engine.name, model: engine.model, tuning: stationTuning(station), publish: false,
     configuration: config, expectedRevision: project.revision,
   });
   const passed = result.status === "verified" && reviewedRound === result.rounds && readFileSync(join(outputDirectory, "result.patch")).length > 0;

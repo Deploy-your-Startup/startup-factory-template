@@ -75,9 +75,9 @@ test("GIVEN Discovery auto-publishes WHEN the Factory runs it THEN ranked propos
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const { run, report, html } = readRun(f, result);
   assert.equal(run.workflow, "discovery");
-  assert.deepEqual(run.visits[1].machine, { engine: "claude", model: "claude-fable-5-2", source: "run option" });
+  assert.deepEqual(run.visits[1].machine, { engine: "claude", model: "claude-fable-5-2", effort: null, maxSteps: 40, source: "run option" });
   assert.ok(modelCalls(f).every(({ model, maxCostUsd }) => model === "claude-fable-5-2" && maxCostUsd === 3));
-  assert.match(html, /Overridden for this run with --engine or --model/);
+  assert.match(html, /<strong>claude-fable-5-2<\/strong>[^\n]*<code>--model<\/code>/);
   assert.equal(run.status, "waiting");
   assert.deepEqual(run.visits.map(({ station }) => station), ["research", "proposals", "selection"]);
   assert.equal(run.visits.at(-1).status, "waiting");
@@ -142,7 +142,7 @@ test("GIVEN an edited route and budget WHEN the Factory runs and replays it THEN
     .replace("to: selection", "to: owner-choice")
     .replace("      selection:", "      owner-choice:")
     .replace("label: Choose an idea", "label: Pick a candidate idea")
-    .replace("model: claude-haiku-5-5", "model: claude-sonnet-5-5")
+    .replace("model: claude-haiku-5-5", "model: claude-sonnet-5-5\n        effort: low\n        maxSteps: 12\n        instructions: Prefer ideas for craft businesses.")
     .replace("claude: { costUsd: 3 }", "claude: { costUsd: 2 }");
   writeFileSync(f.playbook, custom);
   f.git("add", "factory.yaml");
@@ -155,7 +155,10 @@ test("GIVEN an edited route and budget WHEN the Factory runs and replays it THEN
   assert.equal(readJson(join(dirname(report), "discovery/result.json")).maxRounds, 3);
   assert.deepEqual(run.visits.map(({ station }) => station), ["research", "proposals", "owner-choice"]);
   assert.match(html, /Pick a candidate idea/);
-  assert.deepEqual(run.visits[1].machine, { engine: "claude", model: "claude-sonnet-5-5", source: "factory.yaml" });
+  assert.deepEqual(run.visits[1].machine, { engine: "claude", model: "claude-sonnet-5-5", effort: "low", maxSteps: 12, source: "factory.yaml" });
+  assert.equal(run.visits[1].usage.reasoningEffort, "low");
+  assert.equal(originalCalls.split("Prefer ideas for craft businesses.").length - 1, run.visits[1].usage.calls, "Every call of the station gets its instructions.");
+  assert.ok(run.settings.values.some(({ name, path }) => name === "document.task" && path === "sprowi/discovery/task.md"));
   const calls = modelCalls(f);
   assert.ok(calls.length > 0 && calls.every(({ model, maxCostUsd }) => model === "claude-sonnet-5-5" && maxCostUsd === 2), JSON.stringify(calls));
   assert.match(html, /workflows\.<wbr>discovery\.<wbr>stations\.<wbr>proposals\.<wbr>model/);
@@ -235,8 +238,11 @@ test("GIVEN model settings on the wrong station or an unknown budget WHEN checki
   const original = readFileSync(f.playbook, "utf8");
   const cases = [
     [original.replace("uses: discovery.research\n", "uses: discovery.research\n        model: claude-opus-5-5\n"),
-      /workflows\.discovery\.stations\.research: only model stations take engine or model/],
+      /workflows\.discovery\.stations\.research: only model stations take engine, model, effort, maxSteps, instructions/],
     [original.replace("engine: claude", "engine: gemini"), /workflows\.discovery\.stations\.proposals\.engine: use one of claude, codex, opencode, copilot/],
+    [original.replace("engine: claude", "engine: claude\n        effort: none"), /stations\.proposals\.effort: use one of low, medium, high, xhigh, max/],
+    [original.replace("engine: claude", "engine: codex\n        maxSteps: 20"), /stations\.proposals\.maxSteps: codex has no step limit/],
+    [original.replace("engine: claude", "engine: claude\n        instructions: ' '"), /stations\.proposals\.instructions: expected a text/],
     [original.replace("claude: { costUsd: 3 }", "claude: { dollars: 3 }"), /workflows\.discovery\.budget\.claude: unknown field dollars/],
     [original.replace("claude: { costUsd: 3 }", "claude: { costUsd: 0 }"), /workflows\.discovery\.budget\.claude\.costUsd: expected a number above 0/],
   ];
@@ -386,7 +392,7 @@ test("GIVEN a committed startup factory and interface WHEN the owner approves TH
   assert.equal(approval.status, 0, approval.stdout + approval.stderr);
   const completed = readRun(f, preparation);
   assert.equal(completed.run.status, "passed");
-  assert.deepEqual(completed.run.visits[2].machine, { engine: "claude", model: "claude-opus-5-5", source: "factory.yaml" });
+  assert.deepEqual(completed.run.visits[2].machine, { engine: "claude", model: "claude-opus-5-5", effort: null, maxSteps: 40, source: "factory.yaml" });
   const calls = modelCalls(f);
   assert.ok(calls.length > 0 && calls.every(({ model, maxCostUsd }) => model === "claude-opus-5-5" && maxCostUsd === 1.5), JSON.stringify(calls));
   assert.equal(completed.run.visits[2].usage.calls, calls.length);

@@ -73,3 +73,19 @@ export function measureRun(run) {
     rounds: group("round"),
   };
 }
+
+// --- words ------------------------------------------------------------------
+
+export const plural = (count, word, words = word + "s") => new Intl.NumberFormat("en").format(count) + " " + (count === 1 ? word : words);
+
+export function durationLabel(milliseconds) {
+  if (milliseconds === null) return "unknown";
+  if (milliseconds < 9950) return (milliseconds / 1000).toFixed(1) + " s";
+  const seconds = Math.round(milliseconds / 1000);
+  if (seconds < 60) return seconds + " s";
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? minutes + " min " + (seconds % 60) + " s" : Math.floor(minutes / 60) + " h " + (minutes % 60) + " min";
+}
+
+// A sum with gaps is a lower bound. Without any value there is nothing to show.
+export const atLeast = (value, missing, known) => (!missing ? value : known ? "at least " + value : "unknown");
