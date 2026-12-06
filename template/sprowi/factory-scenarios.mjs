@@ -65,7 +65,7 @@ export function readTestReport(file) {
         if (typeof name !== "string") continue;
         const passed = !["failure", "error", "skipped"].some((state) => Object.hasOwn(testcase, state));
         const group = testcase["+@file"] ?? testcase["+@classname"];
-        tests.push({ name, passed, label: (group && group !== "test" ? `${group} › ${name}` : name).slice(0, 400) });
+        tests.push({ name, passed, label: (group && group !== "test" ? `${group} › ${name}` : name).slice(0, 800) });
       }
     }
   };

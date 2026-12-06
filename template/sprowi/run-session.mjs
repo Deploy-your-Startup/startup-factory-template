@@ -390,7 +390,9 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
     if (!file || !existsSync(file) || !lstatSync(file).isFile()) {
       throw new Error(`The check ${check} passed without writing its JUnit report to ${path}.`);
     }
-    return readTestReport(file);
+    // Some reporters write absolute paths; the evidence names files in the repository.
+    const roots = [realpathSync(verifiedWorkspace), verifiedWorkspace].map((root) => root + sep);
+    return readTestReport(file).map((entry) => ({ ...entry, label: roots.reduce((label, root) => label.replace(root, ""), entry.label) }));
   }
 
   // The independent verifier: the trusted baseline plus this patch, checked in

@@ -181,22 +181,22 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .hall-station:not([data-state='pending']) .cell-t { fill: #b7bdc5; }
 .hall-station:not([data-state='pending']) .cell-l { fill: #949aa2; }
 .hall-station:not([data-state='pending']) .cell-r { fill: #727780; }
-.hall-station:is([data-state='running'], [data-state='retry']) .cell-t { fill: #e3e5e9; }
-.hall-station:is([data-state='running'], [data-state='retry']) .cell-l { fill: #b7bdc5; }
-.hall-station:is([data-state='running'], [data-state='retry']) .cell-r { fill: #949aa2; }
+.hall-station[data-state='running'] .cell-t { fill: #e3e5e9; }
+.hall-station[data-state='running'] .cell-l { fill: #b7bdc5; }
+.hall-station[data-state='running'] .cell-r { fill: #949aa2; }
 .hall-station:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable'], [data-state='setup']) .cell-t { fill: #d7c7aa; }
 .hall-station:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable'], [data-state='setup']) .cell-l { fill: #b3a58b; }
 .hall-station:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable'], [data-state='setup']) .cell-r { fill: #8f846f; }
 .hall-station:not([data-state='pending']) .paint { stroke: #3b3e43; }
-.hall-station:is([data-state='passed'], [data-state='skipped']) .floor-txt { fill: #a4a8ae; }
-.hall-station:not([data-state='pending']):not([data-state='passed']):not([data-state='skipped']) .floor-txt,
-.hall-station:is([data-state='running'], [data-state='retry']) .mark,
+.hall-station:is([data-state='passed'], [data-state='skipped'], [data-state='retry']) .floor-txt { fill: #a4a8ae; }
+.hall-station:not([data-state='pending']):not([data-state='passed']):not([data-state='skipped']):not([data-state='retry']) .floor-txt,
+.hall-station[data-state='running'] .mark,
 .hall-station[data-selected='true'] .floor-txt { fill: #edf0f3; }
-.hall-station:is([data-state='passed'], [data-state='skipped']) .lamp { fill: #aeb8b3; }
-.hall-station:is([data-state='running'], [data-state='retry']) .lamp { fill: var(--g); animation: hall-blink 1.6s ease-in-out infinite; }
+.hall-station:is([data-state='passed'], [data-state='skipped'], [data-state='retry']) .lamp { fill: #aeb8b3; }
+.hall-station[data-state='running'] .lamp { fill: var(--g); animation: hall-blink 1.6s ease-in-out infinite; }
 .hall-station:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable'], [data-state='setup']) .lamp { fill: var(--y); animation: hall-blink .8s steps(2) infinite; }
 .hall-station:is([data-state='failed'], [data-state='interrupted']) .lamp { fill: var(--r); }
-.hall-station:is([data-state='running'], [data-state='retry']) .glow { opacity: .24; }
+.hall-station[data-state='running'] .glow { opacity: .24; }
 .hall-station:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable'], [data-state='setup']) .glow { fill: var(--y); opacity: .3; animation: hall-breathe 1.4s ease-in-out infinite; }
 .hall-station:is(:hover, :focus-visible) .floor-txt { fill: #edf0f3; }
 .hall-station:is(:hover, :focus-visible) .cell-t { fill: #4b4f55; }
@@ -330,7 +330,7 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .campus-svg .mf-block:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable']) .mf-cell-t { fill: #d7c7aa; }
 .campus-svg .mf-block:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable']) .mf-cell-l { fill: #b3a58b; }
 .campus-svg .mf-block:is([data-state='waiting'], [data-state='findings'], [data-state='unavailable']) .mf-cell-r { fill: #8f846f; }
-.campus-svg .mf-block:is([data-state='running'], [data-state='retry']) .mf-cell-t { fill: #e3e5e9; }
+.campus-svg .mf-block[data-state='running'] .mf-cell-t { fill: #e3e5e9; }
 .campus-svg .mf-block:is([data-state='failed'], [data-state='interrupted']) .mf-cell-t { fill: #c9a19c; }
 .campus-svg .mf-pole { stroke: #4a4e53; stroke-width: 1.6; fill: none; }
 .campus-svg .mf-lamp { fill: #aeb8b3; }

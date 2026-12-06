@@ -77,11 +77,12 @@ actions:
   writeFileSync(join(project, "lint.mjs"), "console.log('lint is clean');\n");
   writeFileSync(join(project, "check.mjs"), `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 if (!/^Hello/.test(readFileSync("greeting.txt", "utf8"))) { console.error("Expected a greeting, got none"); process.exit(1); }
+const file = process.cwd() + "/greeting.test.mjs";
 const cases = existsSync("cases.json") ? JSON.parse(readFileSync("cases.json", "utf8")) : [];
 mkdirSync("reports", { recursive: true });
 writeFileSync("reports/junit.xml", '<testsuites><testsuite name="greeting">' + cases.map((id) => id.startsWith("skip:")
-  ? '<testcase name="[scenario:' + id.slice(5) + ']" file="greeting.test.mjs"><skipped/></testcase>'
-  : '<testcase name="greets [scenario:' + id + ']" file="greeting.test.mjs"/>').join("") + "</testsuite></testsuites>");
+  ? '<testcase name="[scenario:' + id.slice(5) + ']" file="' + file + '"><skipped/></testcase>'
+  : '<testcase name="greets [scenario:' + id + ']" file="' + file + '"/>').join("") + "</testsuite></testsuites>");
 `);
   if (playbook) writeFileSync(join(project, "factory.yaml"), playbook(readFileSync(join(f.factory, "factory.yaml"), "utf8")));
   const projectGit = (...args) => f.git("-C", project, ...args);

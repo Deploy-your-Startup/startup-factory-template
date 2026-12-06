@@ -7,7 +7,7 @@ import { factoryReportStyle } from './factory-report-style.mjs';
 const labels = {
   ready: 'Ready', running: 'Running', waiting: 'Waiting for you',
   passed: 'Passed', failed: 'Failed', interrupted: 'Interrupted', pending: 'Pending',
-  setup: 'Needs setup', findings: 'Findings', unavailable: 'No verdict', skipped: 'Skipped', retry: 'Retrying',
+  setup: 'Needs setup', findings: 'Findings', unavailable: 'No verdict', skipped: 'Skipped', retry: 'Sent back',
 };
 const crewLabels = { human: 'Person', ai: 'Agent', pair: 'Person + agent', machine: 'Automated' };
 const outcomeMessage = {
