@@ -30,13 +30,24 @@ The Factory is a visible production line. The hub shows which startup is
 building, waiting or ready for a handoff. Open a startup to see its hall.
 Its `factory.yaml` drives the stations and draws the hall. At each station,
 you can see what went in, what came out and what evidence supports the
-handoff. Its `startup-interface.yaml` supplies the project's rules and checks.
+handoff.
+
+`factory.yaml` says what has to happen, and the startup's
+`startup-interface.yaml` says how this startup does it. The same line can
+therefore work for startups with different technology, while each startup keeps
+its own commands and rules. [ADR 0002](docs/adr/0002-call-startups-through-their-interface.md) records
+this split.
 
 We want to follow an idea through to what real users do with it. An
 experiment starts with an observable hypothesis and brings the results
 back to the owner to decide what to build next.
 
 ## Tune the Factory from what it measures
+
+Nobody expects a car plant to build perfect cars on its first day. Its line is
+planned, run in, measured and adjusted before series production starts. We treat
+a factory of agents the same way: trial runs and changes to the line are how it
+becomes reliable.
 
 A factory gets better when its owner can see where it loses time, money or
 quality, change one setting and compare the next runs. Monitoring and knobs are

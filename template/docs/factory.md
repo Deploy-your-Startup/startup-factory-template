@@ -121,6 +121,11 @@ line and removes its sandboxes. After a crash, check `sbx ls` for leftovers.
 
 ## Connect a startup
 
+A line asks for names such as `checks.test`. The startup's
+`startup-interface.yaml` says what they mean there, so the same line works for
+every stack. [ADR 0002](adr/0002-call-startups-through-their-interface.md)
+explains the split.
+
 Commit both files at the root of the startup repository. Its `factory.yaml`
 defines the feature line. Start with the hub's `feature` workflow, set the
 factory name and tune the stations for the startup. Point resource IDs in
@@ -256,7 +261,15 @@ the same report from its recorded data:
 ./scripts/sprowi.sh factory report <run-id> --open
 ```
 
-## Find out whether a change helped
+## Run a line in
+
+Like a production line in a plant, a new line needs trial runs before you rely on
+it. Pick a few typical tasks, run them, turn one knob and run them again. You can
+run the same task as often as you like: each patch stays on your machine until
+you deliver it. Every run uses model budget, so start with small tasks. Return to
+this phase when you change the model or the startup takes on another kind of work.
+
+### Find out whether a change helped
 
 Change one setting, commit it in the startup and look at the difference before
 the next run:
