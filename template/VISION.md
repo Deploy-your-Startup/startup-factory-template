@@ -32,6 +32,10 @@ Its `factory.yaml` drives the stations and draws the hall. At each station,
 you can see what went in, what came out and what evidence supports the
 handoff.
 
+The Factory rests on three parts: the line in `factory.yaml`, the startup
+interface and observability. [Factory concepts](docs/factory-concepts.md)
+defines them and the words we use.
+
 `factory.yaml` says what has to happen, and the startup's
 `startup-interface.yaml` says how this startup does it. The same line can
 therefore work for startups with different technology, while each startup keeps

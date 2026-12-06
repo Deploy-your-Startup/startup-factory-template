@@ -7,7 +7,7 @@
 // agent.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { outputTail } from "./feedback.mjs";
@@ -19,6 +19,7 @@ const { values: options } = parseArgs({
     group: { type: "string", default: "acceptanceCommands" },
     only: { type: "string" },
     report: { type: "string" },
+    log: { type: "string" },
   },
 });
 
@@ -57,6 +58,7 @@ if (options.only !== undefined && commands.length === 0) throw new Error(`Unknow
 for (const [check, [command, ...args]] of commands) {
   console.log(`--- ${check}: ${[command, ...args].join(" ")}`);
   const { status, output } = await runCheck(command, args);
+  if (options.log) appendFileSync(options.log, `$ ${[command, ...args].join(" ")}\n${output.trimEnd()}\n`);
   if (status !== 0) {
     if (options.report) {
       mkdirSync(dirname(options.report), { recursive: true });

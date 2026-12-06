@@ -36,15 +36,17 @@ export function receivedBy({ uses, skills = [] }, earlier) {
   const last = (kind) => made.findLast((output) => output.kind === kind);
   const some = (...outputs) => outputs.filter(Boolean);
   const candidate = last("candidate");
+  // The startup's own commands: the owner approves them, the checks run them.
+  const commands = last("interface");
   // Several stations can each prove or review a part of the same candidate.
   const passed = (kind) => [...new Map(made
     .filter((output) => output.kind === kind && output.passed && output.candidate === candidate?.sha256)
     .map((output) => [earlier[output.from - 1].station, output])).values()];
   const inputs = {
     "sprowi.plan-review": () => task("brief/plan-review.md"),
-    "factory.approval": () => [...brief, ...some(last("plan-review"))],
+    "factory.approval": () => [...brief, ...some(commands, last("plan-review"))],
     "sprowi.implement": () => [...task(), ...some(candidate, last("feedback"))],
-    "sprowi.verify": () => some(candidate),
+    "sprowi.verify": () => some(commands, candidate),
     "sprowi.review": () => [...task("brief/review.md"), ...some(candidate), ...passed("evidence")],
     "factory.handoff": () => (candidate ? [candidate, ...passed("evidence"), ...passed("review")] : earlier.at(-1)?.outputs ?? []),
   }[uses];

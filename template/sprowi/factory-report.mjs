@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { renderFactoryFloor, renderHallScene } from './factory-hall.mjs';
 import { renderKnobs } from './factory-knobs.mjs';
 import { atLeast, durationLabel, measureRun, measureUsage, plural, visitDuration } from './factory-metrics.mjs';
+import { renderInterface } from './factory-interface.mjs';
 import { renderPlaybook } from './factory-playbook.mjs';
 import { factoryReportStyle } from './factory-report-style.mjs';
 import { renderComparison, renderSettings } from './factory-tuning.mjs';
@@ -198,11 +199,21 @@ function renderArtifacts(artifacts, prefix) {
   return items ? `<div class="artifacts"><h4>Files of this visit</h4><ul>${items}</ul></div>` : '';
 }
 
-function renderChecks(checks) {
+const renderText = (summary, text, note = '') => text ? `<details class="evidence"><summary>${summary}</summary>${note}<pre tabindex="0">${html(text.slice(0, PATCH_LIMIT))}</pre></details>` : '';
+
+// What the model did in its call, in its own order.
+function renderActivity({ activity }, readPatch) {
+  if (!activity) return '';
+  const facts = [plural(activity.steps, 'step'), activity.commands && plural(activity.commands, 'command'), activity.edits && `${plural(activity.edits, 'file')} changed`, activity.failed && `${activity.failed} failed`];
+  const note = activity.unread?.length ? `<p class="knob-note">Not opened: skill ${html(activity.unread.join(', '))}. It cannot have helped this call.</p>` : '';
+  return renderText(`What the model did · ${facts.filter(Boolean).join(' · ')}`, readPatch?.({ path: activity.log }), note);
+}
+
+function renderChecks(checks, title, readPatch) {
   if (!Array.isArray(checks) || !checks.length) return '';
-  return `<div class="checks"><h4>Checks</h4><ul>${checks.map(check => {
+  return `<div class="checks"><h4>${title}</h4><ul>${checks.map(check => {
     const status = valueStatus(check.status);
-    return `<li><span class="visit-dot" data-state="${status}" aria-hidden="true"></span><strong>${html(check.label)}</strong><span>${labels[status]}${check.duration ? ` · ${html(check.duration)}` : ''}</span>${check.detail ? `<p>${html(check.detail)}</p>` : ''}</li>`;
+    return `<li><span class="visit-dot" data-state="${status}" aria-hidden="true"></span><strong>${html(check.label)}</strong><span>${labels[status]}${check.duration ? ` · ${html(check.duration)}` : ''}</span>${check.detail ? `<p>${html(check.detail)}</p>` : ''}${check.log ? renderText('Output', readPatch?.({ path: check.log })) : ''}</li>`;
   }).join('')}</ul></div>`;
 }
 
@@ -332,7 +343,7 @@ function renderInspector(scene, run, settings, prefix, readPatch) {
       <div class="section-heading"><h3>${html(station?.label ?? visit.station)}</h3><span class="status-pill" data-state="${visit.status}">${labels[visit.status]}</span></div>
       <p class="inspector-meta">${[station && crewLabels[station.crew], time(visit.startedAt), visitDuration(visit) !== null && durationLabel(visitDuration(visit)), visit.round && `Round ${visit.round}`, (visit.usage || visit.call && visit.status !== 'running') && usageLabel(measureUsage([visit]))].filter(Boolean).join(' <span aria-hidden="true">/</span> ')}</p>
       ${renderHandoffs(visit, scene, prefix)}
-      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { ...knobs, visit })}${renderFindings(visit.findings)}${renderChecks(visit.checks)}${renderLog(visit.log)}${renderScenarios(visit.scenarios)}${renderContents(visit, readPatch)}${renderArtifacts(visit.artifacts, prefix)}</article>`;
+      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { ...knobs, visit })}${renderFindings(visit.findings)}${renderChecks(visit.setup, 'Setup', readPatch)}${renderActivity(visit, readPatch)}${renderChecks(visit.checks, 'Checks', readPatch)}${renderLog(visit.log)}${renderScenarios(visit.scenarios)}${renderContents(visit, readPatch)}${renderArtifacts(visit.artifacts, prefix)}</article>`;
   }).join('');
   const stations = [...scene.stations.values()].map(station => {
     const outcomes = Object.entries(station.on ?? {}).map(([outcome, route]) => {
@@ -356,7 +367,7 @@ function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '
   return `<section class="run" data-run data-entry="${scene.entry?.index ?? ''}" data-launch="${scene.launch}" aria-label="${html(run.name || 'Factory run')}">
     <nav class="hall-nav" aria-label="Factory navigation">${indexLink}<div>${reportLink}${index || status === 'running' || status === 'waiting' ? '<button type="button" data-action="refresh" hidden>Refresh</button>' : ''}</div></nav>
     <section class="hall" aria-labelledby="hall-heading"><h2 id="hall-heading" class="screen-reader">Factory hall</h2>${renderHall(scene, run, summary)}${renderTimeline(scene, run)}</section>
-    ${renderInspector(scene, run, settings, prefix, readPatch)}${renderMeasurements(scene, run)}${renderSettings(run, settings, { html, runsPrefix })}${renderComparison(comparison, { html, runsPrefix, current: run.settings?.fingerprint })}</section>`;
+    ${renderInspector(scene, run, settings, prefix, readPatch)}${renderMeasurements(scene, run)}${renderInterface(run.feature?.interface ?? run.offers, run.feature?.project ?? run.target, { html })}${renderSettings(run, settings, { html, runsPrefix })}${renderComparison(comparison, { html, runsPrefix, current: run.settings?.fingerprint })}</section>`;
 }
 
 function renderHistory(runs, prefix = '') {

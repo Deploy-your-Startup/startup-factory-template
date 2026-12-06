@@ -31,6 +31,7 @@ operation. Fix shared rules at their source instead of duplicating them here.
 | Code changes, checks, completion evidence | [Testing policy](docs/testing-policy.md) and the target repository's `AGENTS.md` |
 | Registry, setup, Git policy, template and shared deployment updates, portfolio operations | [Operations](docs/operations.md) |
 | Deployment, secrets, clusters, backups, upgrades and legal onboarding | `deploy-your-startup` skill; read before operating infrastructure |
+| Factory lines, startup interfaces, run reports and their wording | [Factory concepts](docs/factory-concepts.md), then the ADR it links |
 | Sprowi runs and publishing | [Sprowi](docs/sprowi.md); require owner authorization |
 
 `projects.yaml` is the registry source of truth. Verify Actions, DNS, HTTPS and

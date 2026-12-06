@@ -47,6 +47,10 @@ verify ── checks.test ────▶ checks.test: argv, report ────
 
 ## Consequences
 
+- The report and `factory check --for <startup>` list what a startup offers and
+  which station uses it. An entry that no station uses is marked.
+- An owner adds a script by giving it a `checks.*` name. A station that runs a
+  script to create something for a later station does not exist yet.
 - The same line works for every startup that offers the names it asks for.
 - A startup can replace its test runner without touching the line.
 - A new kind of station that needs something from a startup adds an ID to the

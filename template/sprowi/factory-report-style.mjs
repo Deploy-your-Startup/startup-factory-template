@@ -278,6 +278,7 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .checks ul, .artifacts ul { list-style: none; margin: 0; padding: 0; }
 .checks li { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; padding-block: 5px; border-top: 1px solid #32414e; font-size: .78rem; }
 .checks li > span:last-of-type { color: var(--muted); }
+.checks li .evidence { width: 100%; margin: 0; padding: 0 0 0 15px; border: 0; }
 .checks li p { width: 100%; padding-left: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .artifacts a { display: inline-block; padding-block: 4px; color: #bfd1e8; font-size: .83rem; overflow-wrap: anywhere; }
 .handoff { margin: 7px 0 0; padding: 0; list-style: none; }
@@ -300,6 +301,7 @@ body:has(.run) .brand-mark::after { background: #9da2a9; }
 .changes { margin: 8px 0 0; padding: 0; list-style: none; font-size: .8rem; }
 .changes li { padding-block: 4px; overflow-wrap: anywhere; } .changes strong { font-weight: 650; }
 .knob-change { color: var(--yellow); font-size: .72rem; }
+.tuning[aria-labelledby='interface-heading'] td { white-space: normal; overflow-wrap: anywhere; }
 .tuning .group-changes td { padding-top: 0; border-top: 0; white-space: normal; }
 .tuning tr[data-current='true'] > * { background: #aeb8b30d; }
 .share { display: block; height: 3px; margin-top: 4px; border-radius: 2px; background: #7f8da0; }
