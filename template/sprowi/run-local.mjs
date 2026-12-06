@@ -198,7 +198,7 @@ export async function runLoop({
     session.removeAgent();
     const patchPath = join(output, "result.patch");
     writeFileSync(patchPath, lastPatch);
-    writeFileSync(join(output, "usage.json"), `${JSON.stringify(sumUsage(engine, usages), null, 2)}\n`);
+    writeFileSync(join(output, "usage.json"), `${JSON.stringify({ ...sumUsage(engine, usages), unreportedCalls: session.unreportedCalls() }, null, 2)}\n`);
     const resultPath = join(output, "result.json");
     writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
 

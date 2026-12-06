@@ -184,6 +184,16 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
     return git(workspace, ["--no-pager", "diff", "--cached", "--binary", "--full-index", baseline, "--", "."], { capture: true }).stdout;
   }
 
+  // The checkout as a Git tree, so two states of it can be compared.
+  function snapshot() {
+    const patch = capturePatch();
+    return { patch, tree: git(workspace, ["write-tree"], { capture: true }).stdout.trim() };
+  }
+
+  function changesBetween(before, after) {
+    return git(workspace, ["--no-pager", "diff", "--binary", "--full-index", before.tree, after.tree], { capture: true }).stdout;
+  }
+
   // Puts the agent's checkout at the baseline plus this patch, with fresh Git
   // metadata, so git diff HEAD shows exactly the candidate.
   function placeCandidate(patch) {
@@ -299,6 +309,7 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
 
   let agent = null;
   let verifier = null;
+  let unreportedCalls = 0;
 
   function removeAgent() {
     if (agent) removeSandbox(agent.environment);
@@ -364,6 +375,7 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
     const usagePath = join(callOutput, "usage.json");
     const usage = existsSync(usagePath) ? JSON.parse(readFileSync(usagePath, "utf8")) : null;
     if (usage) usages.push(usage);
+    else unreportedCalls += 1;
     if (result.status === 78) return { ok: false, reason: BUDGET_USED, limitReached: true, usage };
     if (result.status !== 0) {
       return { ok: false, reason: `The ${mode} call exited with status ${result.status}.`, usage };
@@ -506,7 +518,8 @@ export function openSession({ projectName, config, taskDirectory, expectedRevisi
     project, output, usages, reviewEnabled, emit,
     createVerifier, setupVerifier, prepareVerifier,
     createAgent, setupAgent, prepareAgent, removeAgent,
-    capturePatch, placeCandidate, implement, verify,
+    capturePatch, placeCandidate, snapshot, changesBetween, implement, verify,
+    unreportedCalls: () => unreportedCalls,
     review: (engine, call, patch, context) => judge(engine, "review", call, patch, context),
     reviewPlan: (engine, call, context) => judge(engine, "plan-review", call, "", context),
     close() {

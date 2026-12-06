@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { renderFactoryFloor, renderHallScene } from './factory-hall.mjs';
 import { renderKnobs } from './factory-knobs.mjs';
+import { measureRun, measureUsage, visitDuration } from './factory-metrics.mjs';
 import { renderPlaybook } from './factory-playbook.mjs';
 import { factoryReportStyle } from './factory-report-style.mjs';
 
@@ -82,7 +83,8 @@ function resolveScene(run) {
     const review = visit.checks?.findLast(check => check.station === 'review');
     const showReview = visit.status === 'passed' && data?.uses === 'sprowi.discovery' &&
       ['findings', 'unavailable'].includes(review?.status);
-    const artifacts = visit.artifacts ?? (data?.uses === 'factory.await-selection' ? history[index - 1]?.artifacts : undefined);
+    // Runs recorded before handoffs had digests list their files as artifacts.
+    const artifacts = visit.artifacts ?? (!visit.inputs && data?.uses === 'factory.await-selection' ? history[index - 1]?.artifacts : undefined);
     if (data?.role === 'work') {
       workpiece = data.uses === 'sprowi.implement' || visit.status !== 'passed' ? 'assembly' :
         run.workflow === 'discovery' ? 'concept' : 'ready';
@@ -147,7 +149,7 @@ function renderHall(scene, run, summary) {
   const controls = `<div class="replay" hidden data-replay><button type="button" data-action="overview">Whole hall</button>${playback}<button type="button" data-action="details">Station details</button></div>`;
   return `<div class="scene-heading">
     <p class="scene-meta" data-scene-meta>${html(meta)}</p><h1>${html(run.title || run.name || 'Factory run')}</h1>
-    <p class="scene-state" data-scene-state data-state="${valueStatus(run.status, 'ready')}">${summary}</p><p class="scene-output" data-scene-output>${html(current?.output ?? '')}</p>${renderNext(run)}
+    <p class="scene-state" data-scene-state data-state="${valueStatus(run.status, 'ready')}">${summary}</p><p class="scene-output" data-scene-output>${html(current ? handoffLine(current) : '')}</p>${renderNext(run)}
   </div>
   <div class="hall-stage" data-yaml="shown"><button type="button" class="yaml-toggle" data-action="yaml" aria-pressed="true" hidden>Hide YAML</button><div class="hall-viewport" aria-label="Isometric factory floor">
     <div class="hall-canvas" data-density="${scene.columns > 5 ? 'compact' : 'standard'}" style="--scene-ratio:${hall.ratio};--scene-aspect:${hall.aspect}">
@@ -156,16 +158,34 @@ function renderHall(scene, run, summary) {
   </div>${playbook}</div>${controls}`;
 }
 
+function handoffLine({ input, output }) {
+  return [input && `In: ${input}`, output && `Out: ${output}`].filter(Boolean).join(' → ');
+}
+
+// The visits in the order the run took them. Every further round starts a row.
+function timelineRows(visits) {
+  const rows = [];
+  let round = 0;
+  for (const visit of visits) {
+    if (!rows.length || visit.round > Math.max(1, round)) rows.push([]);
+    round = Math.max(round, visit.round ?? 0);
+    rows.at(-1).push(visit);
+  }
+  return rows;
+}
+
 function renderTimeline(scene, run) {
   if (!scene.visits.length) return '';
-  const entries = scene.visits.map(visit => {
+  const entry = visit => {
     const name = visit.data?.label ?? visit.station;
     const timeLabel = [visit.round > 1 && `Round ${visit.round}`, elapsed(visit, run)].filter(Boolean).join(' · ');
-    return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}"${visit === scene.current ? ' aria-current="step"' : ''}>
+    return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}" data-handoff="${html(handoffLine(visit))}"${visit === scene.current ? ' aria-current="step"' : ''}>
       <span class="visit-dot" data-state="${visit.status}" aria-hidden="true"></span><span class="visit-name">${html(name)}</span><span class="visit-meta">${labels[visit.status]}${timeLabel ? ` · ${timeLabel}` : ''}</span><span class="visit-output">${html(visit.output)}</span></a></li>`;
-  }).join('');
+  };
+  const rows = timelineRows(scene.visits);
+  const entries = rows.map((visits, index) => `${rows.length > 1 ? `<h3>Round ${index + 1}</h3>` : ''}<ol>${visits.map(entry).join('')}</ol>`).join('');
   return `<section class="timeline" aria-labelledby="activity-heading"><h2 id="activity-heading">Run activity</h2>
-  <p class="screen-reader" data-announcement role="status" aria-atomic="true"></p><nav aria-label="Recorded visits"><ol>${entries}</ol></nav></section>`;
+  <p class="screen-reader" data-announcement role="status" aria-atomic="true"></p><nav aria-label="Recorded visits">${entries}</nav></section>`;
 }
 
 function renderArtifacts(artifacts, prefix) {
@@ -173,7 +193,7 @@ function renderArtifacts(artifacts, prefix) {
     const url = pathUrl(path);
     return url ? `<li><a href="${prefix}${html(url)}">${html(label || path)}</a></li>` : '';
   }).join('');
-  return items ? `<div class="artifacts"><h4>Artifacts</h4><ul>${items}</ul></div>` : '';
+  return items ? `<div class="artifacts"><h4>Files of this visit</h4><ul>${items}</ul></div>` : '';
 }
 
 function renderChecks(checks) {
@@ -185,20 +205,34 @@ function renderChecks(checks) {
 }
 
 const numbers = new Intl.NumberFormat('en');
+const plural = (count, word) => `${numbers.format(count)} ${word}${count === 1 ? '' : 's'}`;
 
-function usageLabel(usages) {
-  const sum = key => usages.reduce((total, usage) => total + (Number(usage[key]) || 0), 0);
-  const cost = sum('costUsd');
-  return [`${numbers.format(sum('totalTokens'))} tokens`, cost && `${cost.toFixed(2)} USD`].filter(Boolean).join(' · ');
+function durationLabel(milliseconds) {
+  if (milliseconds === null) return 'unknown';
+  if (milliseconds < 9950) return `${(milliseconds / 1000).toFixed(1)} s`;
+  const seconds = Math.round(milliseconds / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} min ${seconds % 60} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+// A sum with gaps is a lower bound. Without any value there is nothing to show.
+const atLeast = (value, missing, total) => !missing ? value : missing >= total ? 'unknown' : `at least ${value}`;
+const tokensLabel = usage => atLeast(numbers.format(usage.tokens), usage.unreported, usage.calls);
+const costLabel = usage => atLeast(`${usage.costUsd.toFixed(2)} USD`, usage.unreported + usage.unpriced, usage.calls);
+
+function usageLabel(usage) {
+  if (usage.unreported >= usage.calls) return 'usage unknown';
+  return `${tokensLabel(usage)} tokens · ${costLabel(usage).replace('unknown', 'cost unknown')}`;
 }
 
 // What the owner can do now, and what the run has cost so far.
 function renderNext(run) {
-  const usages = (run.visits ?? []).flatMap(visit => visit.usage ? [visit.usage] : []);
+  const usage = measureUsage(run.visits ?? []);
   const delivery = /^https:\/\/[^\s"'<>]+$/.test(run.delivery?.url ?? '') ? run.delivery.url : '';
   return (run.next ? `<p class="next"><span>${html(run.next.label)}</span><code>${html(run.next.command)}</code></p>` : '') +
     (delivery ? `<p class="next"><a href="${html(delivery)}">Open the draft pull request</a></p>` : '') +
-    (usages.length ? `<p class="run-usage">${usages.length} model ${usages.length === 1 ? 'call' : 'calls'} · ${usageLabel(usages)}</p>` : '');
+    (usage.calls ? `<p class="run-usage">${plural(usage.calls, 'model call')} · ${usageLabel(usage)}</p>` : '');
 }
 
 // Before verification a scenario is only listed; afterwards it names its proof.
@@ -219,10 +253,8 @@ function renderFindings(findings) {
 
 const PATCH_LIMIT = 60_000;
 
-function renderPatch(visit, readPatch) {
-  const uses = visit.data?.uses;
-  const path = uses === 'sprowi.implement' ? visit.candidate?.path : uses === 'factory.handoff' ? 'result.patch' : undefined;
-  const patch = path && readPatch?.({ path });
+function renderPatch({ label, path }, readPatch) {
+  const patch = readPatch?.({ path });
   if (!patch) return '';
   const lines = patch.slice(0, PATCH_LIMIT).split('\n').map(line => {
     const kind = /^(diff |index |\+\+\+|---)/.test(line) ? 'file' : line.startsWith('@@') ? 'hunk' : line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : '';
@@ -230,14 +262,75 @@ function renderPatch(visit, readPatch) {
   }).join('\n');
   const files = patch.match(/^diff --git /gm)?.length ?? 0;
   const note = patch.length > PATCH_LIMIT ? '<p class="knob-note">Shortened. The artifact has the whole patch.</p>' : '';
-  return `<details class="evidence"><summary>Patch · ${files} ${files === 1 ? 'file' : 'files'}</summary><pre tabindex="0">${lines}</pre>${note}</details>`;
+  return `<details class="evidence"><summary>${html(label)} · ${files} ${files === 1 ? 'file' : 'files'}</summary><pre tabindex="0">${lines}</pre>${note}</details>`;
 }
 
 const renderLog = log => log ? `<details class="evidence" open><summary>Output of the failed check</summary><pre tabindex="0">${html(log)}</pre></details>` : '';
 
-function visitArtifacts(visit) {
-  return visit.data?.uses === 'sprowi.implement' && visit.candidate
-    ? [{ label: 'Candidate patch', path: visit.candidate.path }, ...(visit.artifacts ?? [])] : visit.artifacts;
+// The files a visit made, readable in place: what changed first, then the whole.
+function renderContents(visit, readPatch) {
+  const made = (visit.outputs ?? []).filter(output => output.from === visit.id);
+  const patches = made.filter(({ path }) => String(path).endsWith('.patch'))
+    .sort((a, b) => Number(b.kind === 'changes') - Number(a.kind === 'changes'));
+  const feedback = made.find(({ kind }) => kind === 'feedback');
+  const text = feedback && readPatch?.({ path: feedback.path });
+  return patches.map(patch => renderPatch(patch, readPatch)).join('') +
+    (text ? `<details class="evidence" open><summary>${html(feedback.label)}</summary><pre tabindex="0">${html(text.slice(0, PATCH_LIMIT))}</pre></details>` : '');
+}
+
+const sameFile = (a, b) => a.from === b.from && a.path === b.path;
+
+// Both ends of every handoff: an input links to the visit that made it, an
+// output to the visits that used it. The digest shows it is the same file.
+function renderHandoffs(visit, scene, prefix) {
+  const visitLink = (id, word) => {
+    const other = scene.visits.find(item => item.id === id);
+    return other ? `<a href="#${other.anchor}" data-visit-link>${word} ${html(other.data?.label ?? other.station)}${other.round ? ` · round ${other.round}` : ''}</a>` : '';
+  };
+  const item = (file, links) => {
+    const url = pathUrl(file.path);
+    const name = html(file.label);
+    return `<li>${url ? `<a class="handoff-file" href="${prefix}${html(url)}">${name}</a>` : name}<code title="SHA-256 ${html(file.sha256)}">${html(String(file.sha256).slice(0, 12))}</code>${links}</li>`;
+  };
+  const inputs = (visit.inputs ?? []).map(file => item(file, visitLink(file.from, 'from')));
+  const outputs = (visit.outputs ?? []).map(file => item(file, scene.visits
+    .filter(other => other.index > visit.index && other.inputs?.some(input => sameFile(input, file)))
+    .filter((other, index, users) => users.findIndex(user => user.station === other.station) === index)
+    .map(other => visitLink(other.id, 'to')).join('')));
+  const port = (title, label, files) => label || files.length
+    ? `<div><dt>${title}</dt><dd>${html(label)}${files.length ? `<ul class="handoff">${files.join('')}</ul>` : ''}</dd></div>` : '';
+  const ports = port('Input', visit.input, inputs) + port('Output', visit.output, outputs);
+  return ports ? `<dl class="io">${ports}</dl>` : '';
+}
+
+// Where the run spent its time and its model budget.
+function renderMeasurements(scene, run) {
+  if (!scene.visits.length) return '';
+  const measured = measureRun(run);
+  const longest = Math.max(1, ...measured.stations.map(({ workingMs }) => workingMs));
+  const time = ({ workingMs, waitingMs, untimed, visits }) => atLeast(durationLabel(workingMs + waitingMs), untimed, visits);
+  const usage = row => row.calls ? `<td>${tokensLabel(row)}</td><td>${costLabel(row)}</td>` : '<td>–</td><td>–</td>';
+  const stations = measured.stations.map(row => `<tr><th scope="row">${html(scene.stations.get(row.station)?.label ?? row.station)}</th><td>${row.visits}</td>
+    <td>${row.waitingMs ? `${time(row)} waiting` : time(row)}<span class="share" style="width:${(row.workingMs / longest * 100).toFixed(1)}%"></span></td>${usage(row)}</tr>`).join('');
+  const rounds = measured.rounds.map(row => `<tr><th scope="row">Round ${row.round}</th><td>${html(scene.stations.get(row.last.station)?.label ?? row.last.station)}: ${labels[valueStatus(row.last.status)]}</td>
+    <td>${time(row)}</td>${usage(row)}</tr>`).join('');
+  const table = (caption, second, rows) => `<div class="table-scroll"><table><caption>${caption}</caption><thead><tr><th scope="col">${caption === 'By round' ? 'Round' : 'Station'}</th><th scope="col">${second}</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const facts = [
+    ['Working', atLeast(durationLabel(measured.workingMs), measured.untimed, measured.visits)],
+    measured.waitingMs && ['Waiting for you', durationLabel(measured.waitingMs)],
+    measured.pausedMs && ['Stopped before resume', durationLabel(measured.pausedMs)],
+    measured.calls && ['Model calls', numbers.format(measured.calls)],
+    measured.calls && ['Tokens', tokensLabel(measured)],
+    measured.calls && ['Cost', costLabel(measured)],
+  ].filter(Boolean);
+  const gaps = [
+    measured.unreported && `${plural(measured.unreported, 'model call')} ended without reporting usage.`,
+    measured.unpriced && `${plural(measured.unpriced, 'model call')} reported no cost.`,
+    measured.untimed && run.status !== 'running' && run.status !== 'waiting' && `${plural(measured.untimed, 'visit')} ended without a recorded time.`,
+  ].filter(Boolean).join(' ');
+  return `<section class="measurements" aria-labelledby="measurements-heading"><h2 id="measurements-heading">Time and usage</h2>
+    <dl class="facts">${facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl>${gaps ? `<p class="knob-note">${gaps}</p>` : ''}
+    ${table('By station', 'Visits', stations)}${rounds ? table('By round', 'Ended at', rounds) : ''}</section>`;
 }
 
 function renderInspector(scene, run, prefix, readPatch) {
@@ -246,9 +339,9 @@ function renderInspector(scene, run, prefix, readPatch) {
     const station = visit.data;
     return `<article class="inspector-card" id="${visit.anchor}" tabindex="-1"${visit === scene.current ? ' data-default' : ''}>
       <div class="section-heading"><h3>${html(station?.label ?? visit.station)}</h3><span class="status-pill" data-state="${visit.status}">${labels[visit.status]}</span></div>
-      <p class="inspector-meta">${[station && crewLabels[station.crew], time(visit.startedAt), time(visit.finishedAt), visit.round && `Round ${visit.round}`, visit.usage && usageLabel([visit.usage])].filter(Boolean).join(' <span aria-hidden="true">/</span> ')}</p>
-      ${visit.input || visit.output ? `<dl class="io">${visit.input ? `<div><dt>Input</dt><dd>${html(visit.input)}</dd></div>` : ''}${visit.output ? `<div><dt>Output</dt><dd>${html(visit.output)}</dd></div>` : ''}</dl>` : ''}
-      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition, machine: visit.machine })}${renderFindings(visit.findings)}${renderChecks(visit.checks)}${renderLog(visit.log)}${renderScenarios(visit.scenarios)}${renderPatch(visit, readPatch)}${renderArtifacts(visitArtifacts(visit), prefix)}</article>`;
+      <p class="inspector-meta">${[station && crewLabels[station.crew], time(visit.startedAt), visitDuration(visit) !== null && durationLabel(visitDuration(visit)), visit.round && `Round ${visit.round}`, (visit.usage || visit.call && visit.status !== 'running') && usageLabel(measureUsage([visit]))].filter(Boolean).join(' <span aria-hidden="true">/</span> ')}</p>
+      ${renderHandoffs(visit, scene, prefix)}
+      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition, machine: visit.machine, maxRounds: visit.maxRounds })}${renderFindings(visit.findings)}${renderChecks(visit.checks)}${renderLog(visit.log)}${renderScenarios(visit.scenarios)}${renderContents(visit, readPatch)}${renderArtifacts(visit.artifacts, prefix)}</article>`;
   }).join('');
   const stations = [...scene.stations.values()].map(station => {
     const outcomes = Object.entries(station.on ?? {}).map(([outcome, route]) => {
@@ -270,7 +363,7 @@ function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '
   return `<section class="run" data-run data-entry="${scene.entry?.index ?? ''}" data-launch="${scene.launch}" aria-label="${html(run.name || 'Factory run')}">
     <nav class="hall-nav" aria-label="Factory navigation">${indexLink}<div>${reportLink}${index || status === 'running' || status === 'waiting' ? '<button type="button" data-action="refresh" hidden>Refresh</button>' : ''}</div></nav>
     <section class="hall" aria-labelledby="hall-heading"><h2 id="hall-heading" class="screen-reader">Factory hall</h2>${renderHall(scene, run, summary)}${renderTimeline(scene, run)}</section>
-    ${renderInspector(scene, run, prefix, readPatch)}</section>`;
+    ${renderInspector(scene, run, prefix, readPatch)}${renderMeasurements(scene, run)}</section>`;
 }
 
 function renderHistory(runs, prefix = '') {
@@ -416,7 +509,7 @@ const script = `(() => {
       if (plannedSite) [headline, state, meta, artifact] = [plannedSite.dataset.label, 'ready', 'Planned station', ''];
       else if (visit && selected < visits.length - 1) {
         [headline, state, meta, artifact] = [visit.querySelector('.visit-name').textContent, visit.dataset.status,
-          visit.querySelector('.visit-meta').textContent, visit.querySelector('.visit-output').textContent];
+          visit.querySelector('.visit-meta').textContent, visit.dataset.handoff];
       }
       caption.textContent = headline;
       caption.dataset.state = state;
@@ -515,7 +608,7 @@ const script = `(() => {
   }
 
   root.addEventListener('click', event => {
-    const link = event.target.closest('a[data-site], a[data-visit], a[data-yaml-station]');
+    const link = event.target.closest('a[data-site], a[data-visit], a[data-visit-link], a[data-yaml-station]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
     event.preventDefault();
     stop();
