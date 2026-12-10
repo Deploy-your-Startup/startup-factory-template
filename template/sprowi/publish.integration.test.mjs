@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { publishPatch } from "./publish.mjs";
 
 test(`GIVEN an installed App with SPROWI options WHEN publishing a verified patch THEN real Git receives the patch and a draft PR uses its bot identity`, async () => {
@@ -33,12 +34,18 @@ test(`GIVEN an installed App with SPROWI options WHEN publishing a verified patc
     writeFileSync(join(repository, "feature.txt"), "before\n");
     runGit(repository, "add", ".");
     runGit(repository, "commit", "-m", "baseline");
+    const baseCommit = runGit(repository, "rev-parse", "HEAD");
     runGit(repository, "remote", "add", "origin", remote);
     runGit(repository, "config", `url.file://${remote}.insteadOf`, "https://github.com/example/demo.git");
     writeFileSync(join(repository, "feature.txt"), "after\n");
     const patch = join(directory, "verified.patch");
     writeFileSync(patch, runGit(repository, "diff") + "\n");
-    runGit(repository, "restore", "feature.txt");
+    runGit(repository, "add", "feature.txt");
+    const verifiedTree = runGit(repository, "write-tree");
+    runGit(repository, "restore", "--staged", "--worktree", "feature.txt");
+    writeFileSync(join(repository, "new-head.txt"), "A later commit on main.\n");
+    runGit(repository, "add", "new-head.txt");
+    runGit(repository, "commit", "-m", "advance main");
     writeFileSync(join(task, "task.md"), "# Task\nShip the feature\n\nKeep this description multiline.\n");
     const key = join(directory, "key.pem");
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -80,14 +87,19 @@ else if(args[0]==='pr') {
       return new Response(JSON.stringify(response), { status: 200 });
     };
     // WHEN the public publisher applies the verified patch and pushes it.
-    const result = await publishPatch({
+    const options = {
       project: { name: "demo", slug: "example/demo", path: repository },
       config: { publish: { app: { id: 123 }, author: { name: "Fallback", email: "fallback@example.invalid" }, branchPrefix: "sprowi/", draft: true }, inputFiles: { task: "task.md" } },
       taskDirectory: task, patchPath: patch,
-      result: { task: "feature", engine: "codex", rounds: 1, status: "verified", review: { findings: [] } },
-    });
+      result: { task: "feature", engine: "codex", rounds: 1, status: "verified", review: { findings: [] }, baseCommit, verifiedTree },
+    };
+    await assert.rejects(publishPatch({ ...options, result: { ...options.result, verifiedTree: "0".repeat(40) } }),
+      /does not match the independently verified tree/);
+    const result = await publishPatch(options);
     // THEN the real remote contains the patch, authored by the App, with safe PR arguments.
     assert.equal(runGit(remote, "show", "sprowi/feature:feature.txt"), "after");
+    assert.equal(runGit(remote, "rev-parse", "sprowi/feature^"), baseCommit);
+    assert.equal(runGit(remote, "rev-parse", "sprowi/feature^{tree}"), verifiedTree);
     assert.equal(runGit(remote, "show", "-s", "--format=%an <%ae>", "sprowi/feature"), "factory-sprowi[bot] <789+factory-sprowi[bot]@users.noreply.github.com>");
     assert.equal(readFileSync(join(repository, "feature.txt"), "utf8"), "before\n");
     assert.equal(runGit(repository, "status", "--porcelain"), "");
@@ -104,5 +116,138 @@ else if(args[0]==='pr') {
     for (const key of Object.keys(process.env)) if (!(key in previousEnvironment)) delete process.env[key];
     Object.assign(process.env, previousEnvironment);
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("GIVEN paired PNGs WHEN publishing THEN only the configured private repository supplies PR image links", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "sprowi-publish-evidence-"));
+  const previousEnvironment = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in previousEnvironment)) delete process.env[key];
+    Object.assign(process.env, previousEnvironment);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const repository = join(directory, "repository");
+  const remote = join(directory, "remote.git");
+  const bin = join(directory, "bin");
+  const publisher = join(directory, "sprowi");
+  const scripts = join(directory, "scripts");
+  for (const path of [repository, bin, publisher, scripts]) mkdirSync(path);
+  for (const file of ["lib.mjs", "publish.mjs"]) copyFileSync(new URL(file, import.meta.url), join(publisher, file));
+  copyFileSync(new URL("../scripts/registry.sh", import.meta.url), join(scripts, "registry.sh"));
+  writeFileSync(join(directory, "projects.yaml"), "evidence_repo: example/evidence\nprojects: []\ntooling: []\n");
+  const { publishPatch: publish } = await import(pathToFileURL(join(publisher, "publish.mjs")));
+  const runGit = (cwd, ...args) => {
+    const command = spawnSync("git", args, { cwd, encoding: "utf8" });
+    assert.equal(command.status, 0, command.stderr);
+    return command.stdout.trim();
+  };
+  runGit(directory, "init", "--bare", remote);
+  runGit(repository, "init", "-b", "main");
+  runGit(repository, "config", "user.name", "Test owner");
+  runGit(repository, "config", "user.email", "owner@example.invalid");
+  runGit(repository, "config", "commit.gpgsign", "false");
+  runGit(repository, "config", "core.hooksPath", "/dev/null");
+  runGit(repository, "remote", "add", "origin", remote);
+  writeFileSync(join(repository, "feature.txt"), "before\n");
+  runGit(repository, "add", ".");
+  runGit(repository, "commit", "-m", "baseline");
+  const baseCommit = runGit(repository, "rev-parse", "HEAD");
+  writeFileSync(join(repository, "feature.txt"), "after\n");
+  const patchPath = join(directory, "verified.patch");
+  writeFileSync(patchPath, runGit(repository, "diff") + "\n");
+  runGit(repository, "add", ".");
+  const verifiedTree = runGit(repository, "write-tree");
+  runGit(repository, "restore", "--staged", "--worktree", "feature.txt");
+  writeFileSync(join(directory, "task.md"), "# Task\nShow the change\n");
+  const pictures = ["before.png", "after.png", "unpaired.png"].map((name) => join(directory, name));
+  for (const picture of pictures) writeFileSync(picture, "Synthetic host evidence fixture");
+  const sha256 = createHash("sha256").update(readFileSync(pictures[0])).digest("hex");
+  const viewport = { width: 390, height: 844 };
+  const visualEvidence = [
+    { file: pictures[0], pairId: "opening", side: "before", label: "Booster opening", viewport, revision: baseCommit, sha256 },
+    { file: pictures[1], pairId: "opening", side: "after", label: "Booster opening", viewport, revision: verifiedTree, sha256 },
+    { file: pictures[2], pairId: "unpaired", side: "before", label: "Other", viewport, revision: baseCommit },
+  ];
+
+  // Only external GitHub and Startup evidence actions are stood in.
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}
+import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const [command, verb] = args;
+const trace = (value) => appendFileSync(process.env.TEST_EVIDENCE_TRACE, JSON.stringify(value) + "\\n");
+trace({ args, scoped: process.env.GH_TOKEN === "synthetic-owner-credential" });
+if (command === "repo" && verb === "view") {
+  console.log(args.includes("defaultBranchRef") ? "main" : process.env.TEST_EVIDENCE_MODE === "public" ? "PUBLIC" : "PRIVATE");
+} else if (command === "pr" && verb === "create") {
+  if (!args.includes("--draft")) process.exit(1);
+  console.log("https://github.com/example/demo/pull/42");
+} else if (command === "pr" && verb === "edit") {
+  trace({ body: readFileSync(args[args.indexOf("--body-file") + 1], "utf8") });
+} else if (command !== "repo" || verb !== "create") process.exit(1);
+`, { mode: 0o755 });
+  writeFileSync(join(bin, "startup"), `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { basename } from "node:path";
+const args = process.argv.slice(2);
+const [, , prFlag, pr, repoFlag, repository, ...files] = args;
+if (args[0] !== "evidence" || args[1] !== "upload" || prFlag !== "--pr" || repoFlag !== "--repo") process.exit(1);
+appendFileSync(process.env.TEST_EVIDENCE_TRACE, JSON.stringify({ upload: files, pr, repository }) + "\\n");
+const mode = process.env.TEST_EVIDENCE_MODE;
+if (mode === "try-create") {
+  const attempt = spawnSync("gh", ["repo", "create", repository, "--private"]);
+  process.exit(attempt.status ?? 1);
+}
+const visibility = spawnSync("gh", ["repo", "view", repository, "--json", "name"]);
+if (visibility.status !== 0) process.exit(1);
+for (const file of files) {
+  const name = basename(file);
+  const destination = mode === "link-outsider" ? "other/repo" : repository;
+  console.log("![" + name + "](https://github.com/" + destination + "/blob/" + "a".repeat(40) + "/demo/pr-42/" + name + "?raw=true)");
+}
+`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  process.env.SPROWI_GITHUB_TOKEN = "synthetic-owner-credential";
+  process.env.TEST_EVIDENCE_TRACE = join(directory, "evidence.jsonl");
+  const options = {
+    project: { name: "demo", slug: "example/demo", path: repository },
+    config: { publish: { author: { name: "Owner", email: "owner@example.invalid" }, branchPrefix: "sprowi/", draft: true }, inputFiles: { task: "task.md" } },
+    taskDirectory: directory, patchPath, visualEvidence,
+  };
+
+  for (const mode of ["valid", "link-outsider", "try-create", "public", "changed"]) {
+    process.env.TEST_EVIDENCE_MODE = mode;
+    writeFileSync(process.env.TEST_EVIDENCE_TRACE, "");
+    if (mode === "changed") writeFileSync(pictures[1], "Different content");
+    const published = await publish({
+      ...options,
+      result: { task: mode, engine: "codex", rounds: 1, status: "verified", baseCommit, verifiedTree },
+    });
+    assert.equal(published.published, true);
+    assert.equal(published.url, "https://github.com/example/demo/pull/42");
+    const seen = readFileSync(process.env.TEST_EVIDENCE_TRACE, "utf8").trim().split("\n").map(JSON.parse);
+    const edited = seen.find((entry) => entry.body);
+    const upload = seen.find((entry) => entry.upload);
+    assert.ok(seen.filter((entry) => entry.args).every((entry) => entry.scoped));
+    assert.ok(!seen.some((entry) => entry.args?.slice(0, 2).join(" ") === "repo create"));
+    if (mode === "valid") {
+      assert.equal(published.evidence.status, "attached");
+      assert.equal(published.evidence.repository, "example/evidence");
+      assert.equal(published.evidence.pairs, 1);
+      assert.deepEqual(published.evidence.links, ["before.png", "after.png"].map((name) =>
+        `https://github.com/example/evidence/blob/${"a".repeat(40)}/demo/pr-42/${name}?raw=true`,
+      ));
+      assert.deepEqual(upload.upload, pictures.slice(0, 2));
+      assert.equal(upload.repository, "example/evidence");
+      assert.equal(upload.pr, published.url);
+      assert.match(edited.body, /Booster opening · 390 × 844 viewport/);
+      assert.match(edited.body, /\*\*Before\*\*[\s\S]+before\.png\?raw=true/);
+      assert.match(edited.body, /\*\*After\*\*[\s\S]+after\.png\?raw=true/);
+    } else {
+      assert.equal(published.evidence.status, "failed");
+      assert.equal(edited, undefined);
+      assert.equal(Boolean(upload), ["link-outsider", "try-create"].includes(mode));
+    }
   }
 });
