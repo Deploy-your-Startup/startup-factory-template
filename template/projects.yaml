@@ -30,6 +30,9 @@ tooling:
   - name: startup-factory-template
     repo: https://github.com/Deploy-your-Startup/startup-factory-template.git
     description: Reusable Factory workspace and agent loop
+  - name: startup-factory-hub
+    repo: https://github.com/Deploy-your-Startup/startup-factory-hub.git
+    description: Self-hosted Factory Hub for managing projects and running production lines
   - name: startup-factory-mod
     repo: https://github.com/Deploy-your-Startup/startup-factory-mod.git
     description: Claude Code dashboard of this registry (/factory)
