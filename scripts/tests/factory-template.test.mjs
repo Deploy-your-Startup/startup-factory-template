@@ -60,6 +60,7 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.match(registry, /projects: \[\]/);
     for (const name of ["cli", "deploy", "django-backend-template", "vue-django-template", "vue-nestjs-template", "pitch-template"]) assert.ok(registry.includes(`name: ${name}`));
     assert.ok(registry.includes("name: startup-factory-mod"));
+    assert.match(registry, /- name: startup-factory-hub\n\s+repo: https:\/\/github\.com\/Deploy-your-Startup\/startup-factory-hub\.git\n/);
     const claudeSettings = JSON.parse(readFileSync(join(factory, ".claude/settings.json"), "utf8"));
     assert.equal(claudeSettings.extraKnownMarketplaces["startup-factory-mod"].source.repo, "Deploy-your-Startup/startup-factory-mod");
     assert.equal(claudeSettings.enabledPlugins["startup-factory@startup-factory-mod"], true);

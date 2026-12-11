@@ -2,6 +2,8 @@
 
 This hub holds the registry, scripts and optional Sprowi configuration;
 application code lives in separate repositories under `projects/`.
+For work on the Startup Factory Hub application, use
+`projects/tooling/startup-factory-hub/` (Deploy-your-Startup/startup-factory-hub).
 Read [VISION.md](VISION.md) before product, design or positioning changes.
 Keep personal portfolio data out of shared templates.
 
