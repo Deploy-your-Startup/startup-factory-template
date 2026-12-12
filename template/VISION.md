@@ -9,6 +9,20 @@ Projects should start on a working foundation so their owners can focus on the
 questions that matter: What do people need? Does this feature help? Will they
 use it? What should we try next?
 
+## Sprowi leads the Startup Factory Hub
+
+We want owners to be able to hand Sprowi an idea and say “Build a new Factory
+for this” or “Send this to my existing Factory.” Sprowi should explain where
+the idea fits, set up the chosen Factory if needed and put a concrete first
+order in its hall. The owner can open that order and follow it through to
+what users actually do.
+
+Owners should also be able to ask “Take a look around the Factory.” With
+permission, Sprowi should bring back a useful finding on its own, show the
+evidence and offer a next step. The owner decides what gets built.
+The [Hub integration plan](docs/sprowi-hub.md) starts with the two ways to
+hand off an idea.
+
 ## Bring the result back to the owner
 
 We want an owner to be able to describe an idea or choose one the Factory
