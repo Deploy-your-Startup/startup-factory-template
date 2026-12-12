@@ -51,6 +51,9 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     const factory = join(temp, "my-independent-workspace");
     run(python, ["-m", "cli.startup", "factory", "init", "--template", source, "--version", "v1.0.0", "--project-dir", factory], temp);
     assert.match(readFileSync(join(factory, ".startup-factory.yml"), "utf8"), /schema: 1/);
+    const factoryPlaybook = join(factory, "factory.yaml");
+    const defaultPlaybook = readFileSync(factoryPlaybook, "utf8");
+    assert.match(run("scripts/sprowi.sh", ["factory", "check"], factory), /discovery/);
     const workflow = readFileSync(join(factory, ".github/workflows/check.yml"), "utf8");
     assert.ok(workflow.includes("github.event.pull_request.number || github.run_id"));
     assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
@@ -68,6 +71,8 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.ok(!existsSync(join(factory, "sprowi/tasks")));
     assert.ok(!existsSync(join(factory, "copier.yml")));
     // GIVEN committed owner data and an independently customized shared file.
+    const ownerPlaybook = defaultPlaybook.replace("name: Startup Factory", "name: My workshop");
+    writeFileSync(factoryPlaybook, ownerPlaybook);
     const ownerRegistry = registry.replace("projects: []", "projects:\n  - name: owner-app\n    repo: https://github.com/example-owner/owner-app.git");
     writeFileSync(join(factory, "projects.yaml"), ownerRegistry);
     const configPath = join(factory, "sprowi/config.default.json");
@@ -102,6 +107,7 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     commit(factory);
     const oldAnswers = readFileSync(join(factory, ".copier-answers.yml"), "utf8");
     writeFileSync(join(source, "template/SHARED-IMPROVEMENT.md"), "A new shared improvement\n");
+    writeFileSync(join(source, "template/factory.yaml"), defaultPlaybook.replace("name: Startup Factory", "name: Shared Factory update"));
     writeFileSync(join(source, "template/projects.yaml"), "projects: []\ntooling: []\n");
     writeFileSync(join(source, "template/sprowi/config.default.json"), "{}\n");
     writeFileSync(join(source, "template/sprowi/projects/startup-factory.json"), "{}\n");
@@ -118,6 +124,7 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     run(python, ["-m", "cli.startup", "template", "update", "--version", "v1.1.0"], factory);
     assert.equal(readFileSync(join(factory, "SHARED-IMPROVEMENT.md"), "utf8"), "A new shared improvement\n");
     assert.equal(readFileSync(join(factory, "projects.yaml"), "utf8"), ownerRegistry);
+    assert.equal(readFileSync(factoryPlaybook, "utf8"), ownerPlaybook);
     assert.equal(readFileSync(configPath, "utf8"), JSON.stringify(config));
     assert.equal(readFileSync(projectSettings, "utf8"), JSON.stringify(ownerSettings));
     assert.equal(readFileSync(discoveryConfig, "utf8"), JSON.stringify(discovery));

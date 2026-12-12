@@ -6,6 +6,15 @@ This Factory starts with no personal startups. Public tooling repositories are
 included so you can learn from them and contribute improvements.
 Read [VISION.md](VISION.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Open the Factory hall
+
+Run `./scripts/sprowi.sh factory open` to see your startup workshops. Open a
+workshop to follow its current station and replay its recent runs. When
+Sprowi is [set up](docs/sprowi.md#one-time-setup),
+start with `./scripts/sprowi.sh factory run discovery --open` for a private
+shortlist with sources and review. Use the timeline to replay the handoffs.
+[Factory runs and startup interfaces](docs/factory.md)
+
 ## Set up your workspace
 
 The supported operational environment is macOS. Guided
@@ -98,7 +107,7 @@ startup template update --version <release-tag>
 ```
 
 Review the diff, resolve conflicts, run `mise run test` and commit the update with
-`.copier-answers.yml`. Your startup registry and Sprowi settings are preserved.
+`.copier-answers.yml`. Your startup registry, `factory.yaml` and Sprowi settings are preserved.
 Review release notes for optional changes to those owner-managed files; new
 registry entries and Sprowi defaults are not applied automatically.
 

@@ -20,6 +20,22 @@ to collect the agreed measurements and report back after the experiment with
 the result, its limits and a suggested next step. The owner decides whether to
 continue, change the experiment or stop.
 
+## See the Factory at work
+
+You decide what is worth building or testing. After you approve the brief,
+Sprowi builds and checks the change, then comes back with a result or a
+question that needs your judgment.
+
+The Factory is a visible production line. The hub shows which startup is
+building, waiting or ready for a handoff. Open a startup to see its hall.
+Its `factory.yaml` drives the stations and draws the hall. At each station,
+you can see what went in, what came out and what evidence supports the
+handoff. Its `startup-interface.yaml` supplies the project's rules and checks.
+
+We want to follow an idea through to what real users do with it. An
+experiment starts with an observable hypothesis and brings the results
+back to the owner to decide what to build next.
+
 ## We take care of the harness
 
 The harness brings together project templates, agent instructions, predictable

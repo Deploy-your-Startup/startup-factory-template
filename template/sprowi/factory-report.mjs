@@ -1,0 +1,501 @@
+import { createHash } from 'node:crypto';
+import { renderFactoryFloor, renderHallScene } from './factory-hall.mjs';
+import { renderKnobs } from './factory-knobs.mjs';
+import { renderPlaybook } from './factory-playbook.mjs';
+import { factoryReportStyle } from './factory-report-style.mjs';
+
+const labels = {
+  ready: 'Ready', running: 'Running', waiting: 'Waiting for you',
+  passed: 'Passed', failed: 'Failed', interrupted: 'Interrupted', pending: 'Pending',
+  setup: 'Needs setup', findings: 'Findings', unavailable: 'No verdict', skipped: 'Skipped', retry: 'Retrying',
+};
+const crewLabels = { human: 'Person', ai: 'Agent', pair: 'Person + agent', machine: 'Automated' };
+const outcomeMessage = {
+  ready: 'Ready for a run', setup: 'Connect the startup interface', running: 'Factory running', waiting: 'Waiting for your decision',
+  passed: 'Run complete', failed: 'Run stopped', interrupted: 'Run interrupted',
+};
+const workflowLabels = { discovery: 'Discovery', feature: 'Feature' };
+const floorLabels = {
+  'discovery.research': 'Research', 'sprowi.discovery': 'Ideas', 'factory.await-selection': 'Choose',
+  'feature.prepare': 'Brief', 'factory.approval': 'Approve', 'sprowi.feature': 'Build',
+  'factory.handoff': 'Handoff', 'factory.stop': 'Stop',
+};
+
+function html(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]
+  ));
+}
+
+function valueStatus(value, fallback = 'pending') {
+  return Object.hasOwn(labels, value) ? value : fallback;
+}
+
+function pathUrl(path) {
+  if (typeof path !== 'string' || !path.isWellFormed() || /[\\%\x00-\x1f\x7f]/.test(path) || /^[a-z][a-z0-9+.-]*:/i.test(path)) return;
+  const segments = path.split('/');
+  if (segments.some(segment => !segment || segment === '.' || segment === '..')) return;
+  return segments.map(segment => encodeURIComponent(segment)).join('/');
+}
+
+function runDirectory(run) {
+  return typeof run.id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(run.id) ? `${run.id}/` : '';
+}
+
+function time(value) {
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return '';
+  return `<time datetime="${html(value)}">${html(new Date(value).toISOString().replace('T', ' ').slice(0, 16))} UTC</time>`;
+}
+
+function elapsed(visit, run) {
+  const seconds = Math.round((Date.parse(visit.startedAt) - Date.parse(run.startedAt)) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  return `T+${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function stationRole(uses) {
+  if (uses === 'factory.handoff') return 'handoff';
+  if (uses === 'factory.stop') return 'stop';
+  if (uses === 'factory.approval' || uses === 'factory.await-selection') return 'approval';
+  if (uses === 'discovery.research' || uses === 'feature.prepare') return 'intake';
+  return 'work';
+}
+
+function stationCrew(station, role) {
+  if (Object.hasOwn(crewLabels, station.crew)) return station.crew;
+  if (role === 'approval') return 'human';
+  if (role === 'work') return 'ai';
+  return 'machine';
+}
+
+function resolveScene(run) {
+  const definition = run.definition ?? {};
+  const stations = new Map(Object.entries(definition.stations ?? {}).map(([id, definition], index) => {
+    const role = stationRole(definition.uses);
+    return [id, { ...definition, id, index, role, crew: stationCrew(definition, role) }];
+  }));
+  let workpiece = 'plan';
+  const visits = (run.visits ?? []).map((visit, index, history) => {
+    const data = stations.get(visit.station);
+    const review = visit.checks?.findLast(check => check.station === 'review');
+    const showReview = visit.status === 'passed' && data?.uses === 'sprowi.discovery' &&
+      ['findings', 'unavailable'].includes(review?.status);
+    const artifacts = visit.artifacts ?? (data?.uses === 'factory.await-selection' ? history[index - 1]?.artifacts : undefined);
+    if (data?.role === 'work') {
+      workpiece = ['running', 'failed', 'interrupted'].includes(visit.status) ? 'assembly' :
+        run.workflow === 'discovery' ? 'concept' : 'ready';
+    }
+    if (data?.role === 'stop' && workpiece !== 'plan') workpiece = 'halt';
+    return { ...visit, artifacts, status: valueStatus(showReview ? review.status : visit.status),
+      index, anchor: `visit-${index + 1}`, data, workpiece };
+  });
+  const main = new Set();
+  let head = stations.get(definition.entry);
+  while (head && !main.has(head.id)) {
+    main.add(head.id);
+    const routes = Object.entries(head.on ?? {}).filter(([, route]) => {
+      const target = stations.get(route.to);
+      return target && target.role !== 'stop' && !main.has(target.id);
+    });
+    const primary = routes.find(([outcome]) => /^(passed|approved|selected|completed|prepared|ready|succeeded)$/.test(outcome));
+    head = stations.get((primary ?? routes[0])?.[1]?.to);
+  }
+  const spine = [...main].map(id => stations.get(id));
+  const columns = Math.max(4, spine.length, stations.size - spine.length);
+  for (const station of stations.values()) station.last = visits.findLast(visit => visit.station === station.id);
+  const edges = new Map();
+  for (const station of stations.values()) {
+    for (const route of Object.values(station.on ?? {})) {
+      const target = stations.get(route.to);
+      if (!target || target === station) continue;
+      const key = `${station.index}:${target.index}`;
+      if (!edges.has(key)) edges.set(key, { key, source: station, target });
+    }
+  }
+  const travelled = new Set(visits.slice(1).map((visit, index) => `${visits[index].data?.index}:${visit.data?.index}`));
+  const current = visits.at(-1);
+  const entry = stations.get(definition.entry) ?? stations.values().next().value;
+  const launch = run.workflow === 'feature' && run.status === 'passed' && current?.status === 'passed' && current.data?.role === 'handoff';
+  return { stations, visits, edges, travelled, current, entry, launch, columns, spine };
+}
+
+function renderHall(scene, run, summary) {
+  const { current, entry, launch } = scene;
+  if (!entry) return '<div class="empty">This workflow has no configured stations.</div>';
+  const pallet = current?.data ?? entry;
+  const hrefOf = station => `#${station.last?.anchor ?? `station-${station.index}`}`;
+  const playbook = renderPlaybook(run.playbook, {
+    html, workflow: run.workflow,
+    stationLink: id => {
+      const station = scene.stations.get(id);
+      return station && { href: hrefOf(station), index: station.index };
+    },
+  });
+  const hall = renderHallScene(scene, {
+    html, selected: pallet, workpiece: current?.workpiece ?? 'plan', flight: launch,
+    live: run.status === 'running', name: run.name,
+    labelOf: station => station.label ?? station.id,
+    shortOf: station => floorLabels[station.uses] ?? station.label ?? station.id,
+    stateOf: station => station.last?.status ?? 'pending',
+    hrefOf,
+  });
+  const stationLabel = current?.data?.label ?? current?.station;
+  const meta = [current && elapsed(current, run), stationLabel !== summary && stationLabel].filter(Boolean).join(' · ');
+  const playback = scene.visits.length > 1 ? `<div class="playback"><button type="button" data-action="previous" aria-label="Previous">‹</button><button type="button" data-action="play" aria-pressed="false">Play run</button><button type="button" data-action="next" aria-label="Next">›</button></div>` : '';
+  const controls = `<div class="replay" hidden data-replay><button type="button" data-action="overview">Whole hall</button>${playback}<button type="button" data-action="details">Station details</button></div>`;
+  return `<div class="scene-heading">
+    <p class="scene-meta" data-scene-meta>${html(meta)}</p><h1>${html(run.title || run.name || 'Factory run')}</h1>
+    <p class="scene-state" data-scene-state data-state="${valueStatus(run.status, 'ready')}">${summary}</p><p class="scene-output" data-scene-output>${html(current?.output ?? '')}</p>
+  </div>
+  <div class="hall-stage" data-yaml="shown"><button type="button" class="yaml-toggle" data-action="yaml" aria-pressed="true" hidden>Hide YAML</button><div class="hall-viewport" aria-label="Isometric factory floor">
+    <div class="hall-canvas" data-density="${scene.columns > 5 ? 'compact' : 'standard'}" style="--scene-ratio:${hall.ratio};--scene-aspect:${hall.aspect}">
+      <div class="hall-camera" data-hall-camera data-motion="${run.status === 'running' ? 'moving' : 'idle'}">${hall.markup}</div>
+    </div>
+  </div>${playbook}</div>${controls}`;
+}
+
+function renderTimeline(scene, run) {
+  if (!scene.visits.length) return '';
+  const entries = scene.visits.map(visit => {
+    const name = visit.data?.label ?? visit.station;
+    const timeLabel = elapsed(visit, run);
+    return `<li><a href="#${visit.anchor}" data-visit="${visit.index}" data-site-index="${visit.data?.index ?? ''}" data-status="${visit.status}" data-workpiece="${visit.workpiece}"${visit === scene.current ? ' aria-current="step"' : ''}>
+      <span class="visit-dot" data-state="${visit.status}" aria-hidden="true"></span><span class="visit-name">${html(name)}</span><span class="visit-meta">${labels[visit.status]}${timeLabel ? ` · ${timeLabel}` : ''}</span><span class="visit-output">${html(visit.output)}</span></a></li>`;
+  }).join('');
+  return `<section class="timeline" aria-labelledby="activity-heading"><h2 id="activity-heading">Run activity</h2>
+  <p class="screen-reader" data-announcement role="status" aria-atomic="true"></p><nav aria-label="Recorded visits"><ol>${entries}</ol></nav></section>`;
+}
+
+function renderArtifacts(artifacts, prefix) {
+  const items = (artifacts ?? []).map(({ label, path }) => {
+    const url = pathUrl(path);
+    return url ? `<li><a href="${prefix}${html(url)}">${html(label || path)}</a></li>` : '';
+  }).join('');
+  return items ? `<div class="artifacts"><h4>Artifacts</h4><ul>${items}</ul></div>` : '';
+}
+
+function renderChecks(checks) {
+  if (!Array.isArray(checks) || !checks.length) return '';
+  return `<div class="checks"><h4>Checks</h4><ul>${checks.map(check => {
+    const status = valueStatus(check.status);
+    return `<li><span class="visit-dot" data-state="${status}" aria-hidden="true"></span><strong>${html(check.label)}</strong><span>${labels[status]}</span>${check.detail ? `<p>${html(check.detail)}</p>` : ''}</li>`;
+  }).join('')}</ul></div>`;
+}
+
+function renderInspector(scene, run, prefix) {
+  if (!scene.entry) return '';
+  const visits = scene.visits.map(visit => {
+    const station = visit.data;
+    return `<article class="inspector-card" id="${visit.anchor}" tabindex="-1"${visit === scene.current ? ' data-default' : ''}>
+      <div class="section-heading"><h3>${html(station?.label ?? visit.station)}</h3><span class="status-pill" data-state="${visit.status}">${labels[visit.status]}</span></div>
+      <p class="inspector-meta">${[station && crewLabels[station.crew], time(visit.startedAt), time(visit.finishedAt)].filter(Boolean).join(' <span aria-hidden="true">/</span> ')}</p>
+      ${visit.input || visit.output ? `<dl class="io">${visit.input ? `<div><dt>Input</dt><dd>${html(visit.input)}</dd></div>` : ''}${visit.output ? `<div><dt>Output</dt><dd>${html(visit.output)}</dd></div>` : ''}</dl>` : ''}
+      ${visit.detail ? `<p class="visit-detail">${html(visit.detail)}</p>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition, machine: visit.machine })}${renderChecks(visit.checks)}${renderArtifacts(visit.artifacts, prefix)}</article>`;
+  }).join('');
+  const stations = [...scene.stations.values()].map(station => {
+    const outcomes = Object.entries(station.on ?? {}).map(([outcome, route]) => {
+      const target = scene.stations.get(route.to);
+      return `<div><dt>${html(outcome)}</dt><dd>${html(route.artifact)}${target ? `<small>Next station · ${html(target.label ?? target.id)}</small>` : ''}</dd></div>`;
+    }).join('');
+    return `<article class="inspector-card" id="station-${station.index}" tabindex="-1"${station === scene.entry && !scene.current ? ' data-default' : ''}>
+      <div class="section-heading"><h3>${html(station.label ?? station.id)}</h3><span class="status-pill" data-state="pending">Planned</span></div>
+      <p class="inspector-meta">${crewLabels[station.crew]} <span aria-hidden="true">/</span> <code>${html(station.uses)}</code></p>
+      ${outcomes ? `<dl class="io">${outcomes}</dl>` : ''}${renderKnobs(station, { html, workflow: run.workflow, definition: run.definition })}</article>`;
+  }).join('');
+  return `<section class="inspector" aria-labelledby="inspector-heading"><h2 id="inspector-heading">Station details</h2>${visits}${stations}</section>`;
+}
+
+function renderRunBody(run, scene, { prefix = '', reportLink = '', indexLink = '', index = false } = {}) {
+  const status = valueStatus(run.status, 'ready');
+  let summary = scene.launch ? 'Verified patch ready' : outcomeMessage[status] ?? labels[status];
+  if (status === 'waiting' && scene.current?.data?.uses === 'factory.await-selection') summary = 'Choose an idea to continue';
+  return `<section class="run" data-run data-entry="${scene.entry?.index ?? ''}" data-launch="${scene.launch}" aria-label="${html(run.name || 'Factory run')}">
+    <nav class="hall-nav" aria-label="Factory navigation">${indexLink}<div>${reportLink}${index || status === 'running' || status === 'waiting' ? '<button type="button" data-action="refresh" hidden>Refresh</button>' : ''}</div></nav>
+    <section class="hall" aria-labelledby="hall-heading"><h2 id="hall-heading" class="screen-reader">Factory hall</h2>${renderHall(scene, run, summary)}${renderTimeline(scene, run)}</section>
+    ${renderInspector(scene, run, prefix)}</section>`;
+}
+
+function renderHistory(runs, prefix = '') {
+  const rows = runs.map(run => {
+    const directory = runDirectory(run);
+    if (!directory) return '';
+    const status = valueStatus(run.status);
+    return `<li><a href="${prefix}${directory}report.html"><span class="history-name">${html(run.title || run.name || run.id)}</span><span>${html(workflowLabels[run.workflow] ?? run.workflow)}</span>${time(run.startedAt)}<span class="status-pill" data-state="${status}">${labels[status]}</span></a></li>`;
+  }).join('');
+  return rows ? `<section class="history" aria-labelledby="history-heading"><h2 id="history-heading">Recent runs</h2><ul>${rows}</ul></section>` : '';
+}
+
+// One entry per station of the workshop's line, stop stations left out, in the
+// state of the latest visit of the shown run.
+function workshopStations(workshop) {
+  const stations = Object.entries(workshop.definition?.stations ?? {}).filter(([, station]) => station.uses !== 'factory.stop');
+  const visits = workshop.run?.visits ?? [];
+  return stations.map(([id]) => valueStatus(visits.findLast(visit => visit.station === id)?.status));
+}
+
+function renderWorkshops(factory, workshops, runs, playbook) {
+  const shown = workshops.flatMap(workshop => {
+    const url = pathUrl(workshop.href);
+    if (!url) return [];
+    const status = valueStatus(workshop.run?.status ?? workshop.status, 'ready');
+    const hubWorkflow = playbook && workshop.playbook?.path === playbook.path ? workshop.workflow : '';
+    return [{ ...workshop, href: html(url), status, statusLabel: labels[status], stations: workshopStations(workshop), hubWorkflow: html(hubWorkflow ?? '') }];
+  });
+  const rows = shown.map(workshop => `<li><a class="workshop" href="${workshop.href}" data-state="${workshop.status}">
+      <span class="workshop-type">${html(workflowLabels[workshop.workflow] ?? workshop.workflow)}</span><span class="workshop-name">${html(workshop.label)}</span>
+      <span class="workshop-note">${html(workshop.description ?? '')}</span><span class="status-pill" data-state="${workshop.status}">${labels[workshop.status]}</span></a></li>`).join('');
+  return `<section class="portfolio" data-run aria-labelledby="portfolio-heading"><div class="section-heading"><h1 id="portfolio-heading">${html(factory.name)}</h1><button type="button" data-action="refresh" hidden>Refresh</button></div>
+    <div class="hall-stage campus-stage" data-yaml="shown"><button type="button" class="yaml-toggle" data-action="yaml" aria-pressed="true" hidden>Hide YAML</button><div class="campus">${renderFactoryFloor(shown, { html, title: factory.name })}</div>${renderPlaybook(playbook, { html })}</div>
+    <h2>Workshops</h2><ul class="workshop-list">${rows}</ul></section>${renderHistory(runs)}`;
+}
+
+const script = `(() => {
+  const root = document.querySelector('[data-run]');
+  const sites = [...root.querySelectorAll('[data-site]')];
+  const edges = [...root.querySelectorAll('[data-edge]')];
+  const visits = [...root.querySelectorAll('[data-visit]')];
+  const panels = [...root.querySelectorAll('.inspector-card')];
+  const pallet = root.querySelector('[data-pallet]');
+  const camera = root.querySelector('[data-hall-camera]');
+  const refresh = root.querySelector('[data-action="refresh"]');
+  const controls = root.querySelector('[data-replay]');
+  const announcement = root.querySelector('[data-announcement]');
+  const caption = root.querySelector('[data-scene-state]');
+  const captionMeta = root.querySelector('[data-scene-meta]');
+  const captionOutput = root.querySelector('[data-scene-output]');
+  const finalCaption = caption && [caption.textContent, caption.dataset.state, captionMeta.textContent, captionOutput.textContent];
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const code = root.querySelector('[data-playbook]');
+  const blocks = [...root.querySelectorAll('[data-yaml-station]')];
+  let timer;
+  let shownBlock;
+
+  // The hall and its factory.yaml point at each other: hovering either marks both.
+  function hover(id, on) {
+    for (const site of sites) if (site.dataset.site === id) site.dataset.hover = String(on);
+    for (const block of blocks) if (block.dataset.yamlStation === id) block.dataset.hover = String(on);
+  }
+  for (const element of [...sites, ...blocks]) {
+    const id = element.dataset.site ?? element.dataset.yamlStation;
+    element.addEventListener('pointerenter', () => hover(id, true));
+    element.addEventListener('pointerleave', () => hover(id, false));
+  }
+  for (const plot of root.querySelectorAll('[data-workflow]')) {
+    const marked = root.querySelectorAll('[data-yaml-workflow="' + plot.dataset.workflow + '"]');
+    plot.addEventListener('pointerenter', () => { for (const block of marked) block.dataset.hover = 'true'; });
+    plot.addEventListener('pointerleave', () => { for (const block of marked) block.dataset.hover = 'false'; });
+  }
+
+  function reveal(id) {
+    const block = blocks.find(item => item.dataset.yamlStation === id);
+    for (const item of blocks) item.dataset.selected = String(item === block);
+    if (!code || !block || block === shownBlock) return;
+    shownBlock = block;
+    code.scrollTo({ top: Math.max(0, block.offsetTop - code.clientHeight / 4), behavior: motion.matches ? 'instant' : 'smooth' });
+  }
+
+  function frame(site) {
+    if (!camera) return;
+    if (!site) {
+      camera.style.removeProperty('--camera-x');
+      camera.style.removeProperty('--camera-y');
+      camera.style.removeProperty('--camera-scale');
+      return;
+    }
+    const scale = camera.clientWidth < 560 ? 1.75 : 1.6;
+    const x = parseFloat(site.style.getPropertyValue('--x'));
+    const y = parseFloat(site.style.getPropertyValue('--y'));
+    camera.style.setProperty('--camera-x', (50 - x * scale) + '%');
+    camera.style.setProperty('--camera-y', (57 - (y - 11) * scale) + '%');
+    camera.style.setProperty('--camera-scale', scale);
+  }
+
+  function current() {
+    return visits.findIndex(visit => visit.hash === window.location.hash);
+  }
+
+  function update() {
+    const selected = current();
+    const index = selected < 0 ? visits.length - 1 : selected;
+    const prefix = visits.slice(0, index + 1);
+    const taken = new Set(prefix.slice(1).map((visit, age) => prefix[age].dataset.siteIndex + ':' + visit.dataset.siteIndex));
+    const siteIndex = prefix.at(-1)?.dataset.siteIndex || root.dataset.entry;
+    const planned = /^#station-([0-9]+)$/.exec(window.location.hash)?.[1];
+    const currentSite = sites.find(site => site.dataset.site === siteIndex);
+    for (const site of sites) {
+      const latest = prefix.findLast(visit => visit.dataset.siteIndex === site.dataset.site);
+      site.dataset.state = latest?.dataset.status ?? 'pending';
+      site.dataset.selected = String(site.dataset.site === (planned ?? siteIndex));
+      const state = latest?.querySelector('.visit-meta').textContent.split(' · ')[0] ?? 'Pending';
+      site.setAttribute('aria-label', site.dataset.label + ', ' + state);
+    }
+    for (const edge of edges) edge.dataset.taken = String(taken.has(edge.dataset.edge));
+    reveal(planned ?? siteIndex);
+    for (const [position, visit] of visits.entries()) {
+      if (position === index && !planned) visit.setAttribute('aria-current', 'step');
+      else visit.removeAttribute('aria-current');
+    }
+    const activePanel = panels.find(panel => '#' + panel.id === window.location.hash) ?? panels.find(panel => panel.hasAttribute('data-default'));
+    for (const panel of panels) panel.dataset.shown = String(panel === activePanel);
+    if (pallet && currentSite) {
+      pallet.style.setProperty('--x', currentSite.style.getPropertyValue('--x'));
+      pallet.style.setProperty('--y', currentSite.style.getPropertyValue('--y'));
+      pallet.dataset.flight = String(index === visits.length - 1 && root.dataset.launch === 'true');
+      pallet.dataset.workpiece = visits[index]?.dataset.workpiece ?? 'plan';
+    }
+    const previous = controls?.querySelector('[data-action="previous"]');
+    const next = controls?.querySelector('[data-action="next"]');
+    if (previous) previous.disabled = index <= 0;
+    if (next) next.disabled = index >= visits.length - 1;
+    const overview = controls?.querySelector('[data-action="overview"]');
+    if (overview) overview.disabled = !window.location.hash;
+    frame(planned !== undefined ? sites.find(site => site.dataset.site === planned) : selected >= 0 ? currentSite : null);
+    if (camera) camera.dataset.motion = timer || finalCaption[1] === 'running' ? 'moving' : 'idle';
+    if (caption) {
+      const visit = visits[selected];
+      const plannedSite = sites.find(site => site.dataset.site === planned);
+      let [headline, state, meta, artifact] = finalCaption;
+      if (plannedSite) [headline, state, meta, artifact] = [plannedSite.dataset.label, 'ready', 'Planned station', ''];
+      else if (visit && selected < visits.length - 1) {
+        [headline, state, meta, artifact] = [visit.querySelector('.visit-name').textContent, visit.dataset.status,
+          visit.querySelector('.visit-meta').textContent, visit.querySelector('.visit-output').textContent];
+      }
+      caption.textContent = headline;
+      caption.dataset.state = state;
+      captionMeta.textContent = meta;
+      captionOutput.textContent = artifact;
+    }
+    if (announcement && selected >= 0) {
+      const name = visits[selected].querySelector('.visit-name').textContent;
+      const meta = visits[selected].querySelector('.visit-meta').textContent;
+      announcement.textContent = 'Visit ' + (selected + 1) + ' of ' + visits.length + '. ' + name + '. ' + meta + '.';
+    }
+  }
+
+  function select(index) {
+    if (index < 0 || index >= visits.length) return;
+    window.history.replaceState(null, '', visits[index].hash);
+    update();
+  }
+
+  function stop() {
+    if (timer) window.clearInterval(timer);
+    timer = undefined;
+    const play = controls?.querySelector('[data-action="play"]');
+    if (!play) return;
+    play.textContent = 'Play run';
+    play.setAttribute('aria-pressed', 'false');
+  }
+
+  if (controls) {
+    controls.hidden = false;
+    const play = controls.querySelector('[data-action="play"]');
+    function syncMotion() {
+      if (play) play.hidden = motion.matches;
+      if (motion.matches) stop();
+    }
+    motion.addEventListener('change', syncMotion);
+    syncMotion();
+    controls.addEventListener('click', event => {
+      const action = event.target.dataset.action;
+      const index = current();
+      if (action === 'overview') {
+        stop();
+        window.history.pushState(null, '', window.location.pathname + window.location.search);
+        update();
+      } else if (action === 'details') {
+        const panel = panels.find(item => item.dataset.shown === 'true');
+        panel?.focus({ preventScroll: true });
+        panel?.scrollIntoView({ block: 'start', behavior: motion.matches ? 'instant' : 'smooth' });
+      } else if (action === 'play') {
+        if (timer) { stop(); update(); return; }
+        select(index < 0 || index === visits.length - 1 ? 0 : index);
+        play.textContent = 'Pause';
+        play.setAttribute('aria-pressed', 'true');
+        timer = window.setInterval(() => {
+          const next = current() + 1;
+          select(next);
+          if (next >= visits.length - 1) { stop(); update(); }
+        }, 1750);
+        update();
+      } else if (action === 'previous' || action === 'next') {
+        stop();
+        select(action === 'previous' ? (index < 0 ? visits.length - 2 : index - 1) : index + 1);
+      }
+    });
+  }
+
+  // The factory.yaml beside the hall can be folded away; the page remembers the choice.
+  const stage = root.querySelector('.hall-stage');
+  const yamlToggle = root.querySelector('[data-action="yaml"]');
+  if (stage && yamlToggle) {
+    const remembered = () => { try { return window.localStorage.getItem('factory-yaml'); } catch { return null; } };
+    const showYaml = shown => {
+      stage.dataset.yaml = shown ? 'shown' : 'hidden';
+      yamlToggle.setAttribute('aria-pressed', String(shown));
+      yamlToggle.textContent = shown ? 'Hide YAML' : 'Show YAML';
+    };
+    showYaml(remembered() !== 'hidden');
+    yamlToggle.hidden = false;
+    yamlToggle.addEventListener('click', event => {
+      const shown = stage.dataset.yaml !== 'shown';
+      showYaml(shown);
+      try { window.localStorage.setItem('factory-yaml', shown ? 'shown' : 'hidden'); } catch {}
+      if (event.detail) yamlToggle.blur();
+      shownBlock = undefined;
+      update();
+    });
+  }
+
+  if (refresh) {
+    refresh.hidden = false;
+    refresh.addEventListener('click', () => window.location.reload());
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !window.location.hash && !timer &&
+        !window.getSelection()?.toString() && document.activeElement === document.body) window.location.reload();
+    }, 8000);
+  }
+
+  root.addEventListener('click', event => {
+    const link = event.target.closest('a[data-site], a[data-visit], a[data-yaml-station]');
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
+    event.preventDefault();
+    stop();
+    window.history.pushState(null, '', link.getAttribute('href'));
+    update();
+  });
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && window.location.hash) controls?.querySelector('[data-action="overview"]').click();
+  });
+  window.addEventListener('resize', update);
+  window.addEventListener('hashchange', () => { stop(); update(); });
+  update();
+})();`;
+
+const scriptHash = createHash('sha256').update(script).digest('base64');
+
+function document(title, brand, body) {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${scriptHash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>${html(title)} · Startup Factory</title><style>${factoryReportStyle}</style></head>
+<body><header class="topbar"><div class="shell mast"><span class="brand-mark" aria-hidden="true"></span><span class="brand">${html(brand)}</span></div></header>
+<main class="shell">${body}</main><script>${script}</script></body></html>\n`;
+}
+
+export function renderFactoryReport(run, { artifactPrefix = '', indexPath = '../index.html', reportPath, history = [], monitor = false } = {}) {
+  const indexLink = `<a class="text-link" href="${html(indexPath)}">Factory overview</a>`;
+  const reportLink = reportPath ? `<a class="text-link" href="${html(reportPath)}">Open run report</a>` : '';
+  const body = renderRunBody(run, resolveScene(run), { prefix: html(artifactPrefix), indexLink, reportLink, index: monitor });
+  return document(run.name ?? 'Factory run', 'Startup Factory', body + renderHistory(history, '../'));
+}
+
+export function renderFactoryIndex(factory, runs, { workshops, playbook } = {}) {
+  if (workshops?.length) return document(factory.name, factory.name, renderWorkshops(factory, workshops, runs, playbook));
+  const [workflow, definition] = Object.entries(factory.workflows ?? {})[0] ?? [];
+  const view = runs[0] ?? { workflow, definition, playbook, name: factory.name, status: 'ready', visits: [] };
+  const prefix = runDirectory(view);
+  const reportLink = prefix ? `<a class="text-link" href="${prefix}report.html">Open run report</a>` : '';
+  const body = renderRunBody(view, resolveScene(view), { prefix, reportLink, index: true }) + renderHistory(runs);
+  return document(factory.name, factory.name, body);
+}
