@@ -8,13 +8,19 @@
 // credentials of its own.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
-  readdirSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -37,13 +43,80 @@ import {
   validateConfig,
   validatePatch,
 } from "./lib.mjs";
+import { createRunObserver } from "./run-observability.mjs";
+import { collectEvidenceCapture } from "./run-evidence.mjs";
+import { writeRunReport } from "./run-report.mjs";
 
 // Only these are copied into the read-only input mount. The sandbox runs them,
 // so its own workspace copy of anything must never be what executes.
-const TRUSTED_SCRIPTS = ["lib.mjs", "feedback.mjs", "run-agent.mjs", "run-commands.mjs", "engines"];
+const TRUSTED_SCRIPTS = ["lib.mjs", "feedback.mjs", "run-agent.mjs", "run-commands.mjs", "run-evidence.mjs", "engines"];
 
-export async function runLoop({ projectName, taskDirectory, engineName, model, rounds, publish, checkOnly }) {
+function failureReason(error) {
+  return String(error instanceof Error ? error.message : error).split("\n", 1)[0].slice(0, 300);
+}
+
+// Sandbox outputs are diagnostic inputs, separate from the host-owned run.
+// Copy only expected regular files and bound their size before reading them.
+function readSandboxFile(root, relativePath, maxBytes) {
+  let path = root;
+  for (const component of relativePath.split("/")) {
+    path = join(path, component);
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry || entry.isSymbolicLink()) return null;
+  }
+  const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(file);
+    if (!info.isFile() || info.size > maxBytes) return null;
+    const bytes = Buffer.alloc(info.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const read = readSync(file, bytes, length, bytes.length - length);
+      if (read === 0) break;
+      length += read;
+    }
+    return length === info.size ? bytes.subarray(0, length) : null;
+  } finally {
+    closeSync(file);
+  }
+}
+
+export async function runLoop(options) {
+  const { projectName, taskDirectory, checkOnly } = options;
   const project = resolveProject(projectName);
+  const taskName = taskDirectory ? basename(taskDirectory) : "check";
+  const root = join(hubRoot, "sprowi/runs", projectName);
+  const timestamp = new Date().toISOString().replaceAll(/[:.]/g, "-");
+  mkdirSync(root, { recursive: true });
+  const output = mkdtempSync(join(root, `${timestamp}-${taskName}-`));
+  let hasReportedViewFailure = false;
+  const observer = createRunObserver({
+    directory: output,
+    project: projectName,
+    task: taskName,
+    kind: checkOnly ? "check" : "run",
+    onUpdate(snapshot) {
+      try {
+        writeRunReport(output, snapshot);
+      } catch {
+        if (!hasReportedViewFailure) console.error("Could not update report.html. Run status remains available in run.json.");
+        hasReportedViewFailure = true;
+      }
+    },
+  });
+  console.log(`Run directory: ${output}`);
+  observer.start("prepare", { label: "Prepare" });
+  try {
+    const result = await executeRun({ ...options, project, taskName, output, observer });
+    observer.close(result.status, result.reason);
+    return result;
+  } catch (error) {
+    observer.close(error.sprowiStatus ?? "failed", failureReason(error));
+    throw error;
+  }
+}
+
+async function executeRun({ projectName, project, taskName, output, observer, taskDirectory, engineName, model, rounds, publish, checkOnly }) {
   const config = loadConfig(projectName);
   const configErrors = validateConfig(config);
   if (configErrors.length > 0) {
@@ -53,7 +126,7 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
   // from this object, so the sandbox sees the model the run actually uses.
   const engine = { ...resolveEngine(config, engineName), ...(model ? { model } : {}) };
   const maxRounds = rounds ?? config.limits.maxRounds;
-  const taskName = taskDirectory ? basename(taskDirectory) : "check";
+  observer.metadata({ engine: engine.name, model: checkOnly ? null : engine.model });
 
   function run(command, args, options = {}) {
     const { allowFailure = false, capture = false, ...spawnOptions } = options;
@@ -75,6 +148,9 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
 
   // --- preconditions ------------------------------------------------------
 
+  if (!checkOnly && !lstatSync(taskDirectory, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`No such task: ${taskDirectory}\nCreate one with: scripts/sprowi.sh new ${projectName} <slug>`);
+  }
   if (!checkOnly && !existsSync(join(taskDirectory, config.inputFiles.task))) {
     throw new Error(`The task directory has no ${config.inputFiles.task}: ${taskDirectory}`);
   }
@@ -98,44 +174,45 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
       `${project.name} has uncommitted changes. Commit or stash them; the patch is taken against HEAD:\n${dirty.join("\n")}`,
     );
   }
+  const baseCommit = run("git", ["rev-parse", "HEAD"], { capture: true }).stdout.trim();
+  observer.metadata({ baseCommit });
+  const baseArtifact = observer.artifact({ id: "base", kind: "commit", label: "Base revision", revision: baseCommit });
 
   // --- layout -------------------------------------------------------------
 
-  const runIdentifier = `${new Date().toISOString().replaceAll(/[:.]/g, "-")}-${taskName}`;
-  const output = join(hubRoot, "sprowi/runs", projectName, runIdentifier);
   const temporaryRoot = mkdtempSync(join(tmpdir(), `sprowi-${projectName}-`));
   const workspace = join(temporaryRoot, "workspace");
   const verifiedWorkspace = join(temporaryRoot, "verified");
   const input = join(temporaryRoot, "input");
+  const agentOutput = join(temporaryRoot, "agent-output");
+  const verifierOutput = join(temporaryRoot, "verifier-output");
   const feedbackPath = join(input, "feedback.md");
-  // Outside every mount: sandboxed processes can write the output directory,
-  // so the patch that was verified is kept where they cannot reach it.
   const candidatePatchPath = join(temporaryRoot, "candidate.patch");
   const agentSandbox = `sprowi-${projectName}-${process.pid}`;
   const verifierSandbox = `sprowi-verify-${projectName}-${process.pid}`;
   const definitions = join(hubRoot, "sprowi/sandbox");
 
-  mkdirSync(input, { recursive: true });
-  mkdirSync(output, { recursive: true });
-  for (const filename of taskDirectory ? Object.values(config.inputFiles) : []) {
-    const source = join(taskDirectory, filename);
-    if (existsSync(source)) cpSync(source, join(input, filename));
+  function recordFile(id, kind, label, path, bytes, metadata = {}) {
+    const destination = join(output, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, bytes, { mode: 0o600 });
+    return observer.artifact({
+      id, kind, label, path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      ...metadata,
+    });
   }
-  for (const entry of TRUSTED_SCRIPTS) {
-    cpSync(join(hubRoot, "sprowi", entry), join(input, "sprowi", entry), { recursive: true });
-  }
+
+  const taskArtifacts = [];
   const reviewInstructions = [
     ...(taskDirectory ? [join(taskDirectory, "review.md")] : []),
     join(hubRoot, "sprowi/projects", `${projectName}.review.md`),
     join(hubRoot, "sprowi/review.default.md"),
   ].find((path) => existsSync(path));
   const reviewEnabled = Boolean(reviewInstructions);
-  if (reviewEnabled) cpSync(reviewInstructions, join(input, "review.md"));
   const effectiveConfigPath = join(input, "config.json");
-  writeFileSync(effectiveConfigPath, `${JSON.stringify(config, null, 2)}\n`);
 
   console.log(`Sprowi is working on ${projectName} / ${taskName} with ${engine.name}.`);
-  console.log(`Run directory: ${output}`);
 
   // --- workspaces ---------------------------------------------------------
 
@@ -146,7 +223,7 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
 
   function restoreBaseline(destination) {
     mkdirSync(destination, { recursive: true });
-    const archive = run("git", ["-c", "core.fsmonitor=false", "archive", "--format=tar", "HEAD"], {
+    const archive = run("git", ["-c", "core.fsmonitor=false", "archive", "--format=tar", baseCommit], {
       capture: true,
       encoding: null,
     }).stdout;
@@ -240,27 +317,39 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     return result.stdout.trim();
   }
 
-  const agentEnvironment = environmentFor(["agent.sbxenv.yaml", `${engine.name}.sbxenv.yaml`], {
-    name: agentSandbox,
-    engine: engine.name,
-    workspace,
-    input,
-    output,
-    config: effectiveConfigPath,
-    secretCommand,
-    ...(engine.cli ? { cli: engine.cli } : {}),
-    ...(engine.name === "opencode" ? { modelHost: new URL(engine.upstreamUrl).host } : {}),
-    ...(engine.name === "codex"
-      ? { accountId: hostValue(engine.accountIdCommand, "the ChatGPT account id") }
-      : {}),
-  });
+  let agentEnvironment;
   const verifierEnvironment = environmentFor(["verifier.sbxenv.yaml"], {
     name: verifierSandbox,
     workspace: verifiedWorkspace,
     input,
-    output,
+    output: verifierOutput,
     config: effectiveConfigPath,
   });
+
+  function prepareInputs() {
+    for (const directory of [input, agentOutput, verifierOutput]) mkdirSync(directory);
+    for (const [role, filename] of taskDirectory ? Object.entries(config.inputFiles) : []) {
+      if (basename(filename) !== filename || [".", ".."].includes(filename)) {
+        throw new Error(`inputFiles.${role} must name a file in the task directory.`);
+      }
+      const source = join(taskDirectory, filename);
+      if (!lstatSync(source, { throwIfNoEntry: false })) continue;
+      const bytes = readSandboxFile(taskDirectory, filename, 1024 * 1024);
+      if (!bytes) throw new Error(`Input must be a regular file of at most 1 MiB: ${filename}`);
+      writeFileSync(join(input, filename), bytes);
+      taskArtifacts.push(recordFile(`task-${role}`, "task", filename, `inputs/${filename}`, bytes));
+    }
+    for (const entry of TRUSTED_SCRIPTS) {
+      cpSync(join(hubRoot, "sprowi", entry), join(input, "sprowi", entry), { recursive: true });
+    }
+    if (reviewEnabled) {
+      const bytes = readSandboxFile(dirname(reviewInstructions), basename(reviewInstructions), 1024 * 1024);
+      if (!bytes) throw new Error("Review instructions must be a regular file of at most 1 MiB.");
+      writeFileSync(join(input, "review.md"), bytes);
+      taskArtifacts.push(recordFile("review-instructions", "task", "Review instructions", "inputs/review/instructions.md", bytes));
+    }
+    writeFileSync(effectiveConfigPath, `${JSON.stringify(config, null, 2)}\n`);
+  }
 
   function runSetup(sandbox, directory) {
     if (Object.keys(config.setupCommands).length === 0) return;
@@ -279,6 +368,7 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
   const result = {
     project: projectName,
     task: taskName,
+    baseCommit,
     engine: engine.name,
     status: "failed",
     rounds: 0,
@@ -301,13 +391,14 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
   // The limits cover the whole run: each call gets what the earlier calls left.
   function runEngine(mode, round, extraArguments) {
     const budget = remainingEngine(engine, usages);
-    if (!budget) return { ok: false, reason: "The run budget is used up." };
+    if (!budget) return { ok: false, reason: "The run budget is used up.", outputs: [] };
     const { name, ...settings } = budget;
     writeFileSync(
       effectiveConfigPath,
       `${JSON.stringify({ ...config, engine: name, engines: { ...config.engines, [name]: settings } }, null, 2)}\n`,
     );
-    const callOutput = join(output, `round-${round}-${mode}`);
+    const relativeDirectory = `round-${round}-${mode}`;
+    const callOutput = join(agentOutput, relativeDirectory);
     const call = run(
       "sbx",
       [
@@ -319,17 +410,29 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
       ],
       { allowFailure: true },
     );
-    const usagePath = join(callOutput, "usage.json");
-    if (existsSync(usagePath)) usages.push(JSON.parse(readFileSync(usagePath, "utf8")));
-    if (call.status === 78) return { ok: false, reason: "The run budget is used up." };
-    if (call.status !== 0) {
-      return { ok: false, reason: `The ${mode} call exited with status ${call.status}.` };
+    const outputs = [];
+    const usagePath = `${relativeDirectory}/usage.json`;
+    const usage = readSandboxFile(agentOutput, usagePath, 64 * 1024);
+    if (usage) {
+      usages.push(JSON.parse(usage));
+      outputs.push(recordFile(`${relativeDirectory}-usage`, "usage", "Model usage", usagePath, usage));
     }
-    return { ok: true };
+    const eventsPath = `${relativeDirectory}/events.ndjson`;
+    const events = readSandboxFile(agentOutput, eventsPath, 32 * 1024 * 1024);
+    if (events) outputs.push(recordFile(`${relativeDirectory}-events`, "log", "Engine events", eventsPath, events));
+    if (call.status === 78) return { ok: false, reason: "The run budget is used up.", outputs };
+    if (call.status !== 0) {
+      return { ok: false, reason: `The ${mode} call exited with status ${call.status}.`, outputs };
+    }
+    return { ok: true, outputs };
   }
 
   // The independent verifier: the trusted baseline plus this patch, checked in
   // the sandbox that has no credentials. Returns the first failure, or null.
+  function verifierRevision(ref = "HEAD") {
+    return run("git", ["rev-parse", ref], { cwd: verifiedWorkspace, capture: true }).stdout.trim();
+  }
+
   function verifyCandidate(patch, baseline) {
     resetWorkspace(verifiedWorkspace, baseline);
     if (patch.trim()) {
@@ -345,9 +448,11 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     }
     run("git", ["add", "--all"], { cwd: verifiedWorkspace });
     run("git", ["commit", "--quiet", "--allow-empty", "-m", "candidate"], { cwd: verifiedWorkspace });
+    const revision = verifierRevision();
 
-    const reportPath = join(output, "acceptance.json");
+    const reportPath = join(verifierOutput, "acceptance.json");
     rmSync(reportPath, { force: true });
+    rmSync(join(output, "acceptance.json"), { force: true });
     const acceptance = run(
       "sbx",
       [
@@ -360,8 +465,10 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
       { allowFailure: true },
     );
     if (acceptance.status !== 0) {
-      return existsSync(reportPath)
-        ? JSON.parse(readFileSync(reportPath, "utf8"))
+      const report = readSandboxFile(verifierOutput, "acceptance.json", 512 * 1024);
+      if (report) writeFileSync(join(output, "acceptance.json"), report, { mode: 0o600 });
+      return report
+        ? JSON.parse(report)
         : {
             check: "acceptance",
             command: "run-commands.mjs",
@@ -374,49 +481,105 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
       cwd: verifiedWorkspace,
       capture: true,
     }).stdout.trim();
-    if (changes) {
+    if (changes || verifierRevision() !== revision) {
       return {
         check: "generated-files",
         command: "git status --porcelain",
-        output: `The checks changed files, so generated or formatted output is missing from the change. Run the formatters and generators and keep their result:\n${changes}`,
+        output: `The checks changed the candidate checkout. Run any required formatters or generators and include their result in the patch.\n${changes}`,
       };
     }
     return null;
   }
 
-  // Engines write their reports into the workspace's ignored .sprowi directory.
-  // Each is read right after its call and removed, so a later call cannot
-  // leave one behind for the host to pick up.
-  function takeReport(path, archivedPath) {
-    if (!existsSync(path)) return null;
-    const text = readFileSync(path, "utf8");
-    mkdirSync(dirname(archivedPath), { recursive: true });
-    writeFileSync(archivedPath, text);
-    rmSync(path, { force: true });
-    return text;
+  function verifyStage({ id, label, round, inputs, patch, baseline }) {
+    observer.start(id, { label, round, inputs });
+    const failure = verifyCandidate(patch, baseline);
+    const tree = failure ? null : verifierRevision("HEAD^{tree}");
+    const report = {
+      status: failure ? "failed" : "passed",
+      baseCommit,
+      tree,
+      patchSha256: createHash("sha256").update(patch).digest("hex"),
+      checks: Object.keys(config.acceptanceCommands),
+      failure,
+    };
+    const artifact = recordFile(`${id}-result`, "verification", "Verification result",
+      `checks/${id}.json`, `${JSON.stringify(report, null, 2)}\n`, tree ? { revision: tree } : {});
+    observer.finish(id, { status: report.status, reason: failure ? `${failure.check} failed.` : null, outputs: [artifact] });
+    return { failure, artifact, tree };
+  }
+
+  function captureEvidence(side, revision, inputs, round) {
+    if (!config.evidence) return [];
+    const id = round ? `evidence-${round}` : "evidence-baseline";
+    const label = side === "before" ? "Capture before" : "Capture after";
+    observer.start(id, { label, round, inputs });
+    try {
+      const head = verifierRevision();
+      for (const { path } of config.evidence.scenarios) {
+        const ignored = run("git", ["check-ignore", "--quiet", "--", path], {
+          cwd: verifiedWorkspace, allowFailure: true, capture: true,
+        });
+        if (ignored.status !== 0) throw new Error(`Evidence output must be ignored by Git: ${path}`);
+      }
+      const capture = run("sbx", [
+        "exec", "--workdir", verifiedWorkspace, verifierSandbox,
+        "node", join(input, "sprowi/run-commands.mjs"),
+        "--config", effectiveConfigPath, "--group", "evidence",
+      ], { allowFailure: true });
+      if (capture.status !== 0) throw new Error(`Evidence command exited with status ${capture.status}.`);
+      const changes = run("git", ["status", "--porcelain", "--untracked-files=all"], {
+        cwd: verifiedWorkspace, capture: true,
+      }).stdout.trim();
+      if (changes || verifierRevision() !== head) throw new Error("The evidence command changed the checkout.");
+      const { artifacts, missing } = collectEvidenceCapture({
+        workspace: verifiedWorkspace, directory: output, evidence: config.evidence, side, revision, round,
+      });
+      const outputs = artifacts.map((artifact) => observer.artifact(artifact));
+      observer.finish(id, {
+        status: missing.length ? "unavailable" : "passed",
+        reason: missing.length ? missing.map(({ id, reason }) => `${id}: ${reason}`).join("\n") : null,
+        outputs,
+      });
+      return outputs;
+    } catch (error) {
+      observer.finish(id, { status: "unavailable", reason: failureReason(error) });
+      return [];
+    }
   }
 
   // The reviewer may not change the workspace; whatever it touched is undone.
   function reviewCandidate(round, patch, baseline) {
-    if (!reviewEnabled) return { pass: true, findings: [], scenarios: [] };
-    const reportPath = join(workspace, ".sprowi/review.json");
-    mkdirSync(dirname(reportPath), { recursive: true });
+    if (!reviewEnabled) return { review: { pass: true, findings: [], scenarios: [] }, outputs: [] };
+    const relativePath = `round-${round}-review/review.json`;
+    const reportName = `review-${round}.json`;
+    const reportPath = join(agentOutput, reportName);
     rmSync(reportPath, { force: true });
     const call = runEngine("review", round, [
       "--review-instructions", join(input, "review.md"),
       "--review-report", reportPath,
     ]);
-    const report = takeReport(reportPath, join(output, `round-${round}-review`, "review.json"));
+    const report = readSandboxFile(agentOutput, reportName, 512 * 1024);
+    if (report) call.outputs.push(recordFile(`review-${round}`, "review", "Review findings", relativePath, report));
     if (capturePatch(workspace, baseline) !== patch) {
       resetWorkspace(workspace, baseline);
       if (patch.trim()) run("git", ["apply", candidatePatchPath], { cwd: workspace });
     }
-    if (!call.ok || report === null) return null;
-    return parseReview(report);
+    return {
+      review: call.ok && report ? parseReview(report.toString("utf8")) : null,
+      outputs: call.outputs,
+      reason: call.reason,
+    };
   }
 
   let lastPatch = "";
+  let candidate;
+  let finalCandidate;
+  let feedbackArtifact;
   try {
+    prepareInputs();
+    observer.finish("prepare", { status: "passed", outputs: [baseArtifact, ...taskArtifacts] });
+    observer.start("setup", { label: "Set up sandboxes", inputs: [baseArtifact] });
     const verifiedBaseline = restoreBaseline(verifiedWorkspace);
     createSandbox(verifierEnvironment);
 
@@ -425,7 +588,10 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     // one fails for reasons that have nothing to do with the agent.
     if (checkOnly) {
       runSetup(verifierSandbox, verifiedWorkspace);
-      const failure = verifyCandidate("", verifiedBaseline);
+      observer.finish("setup", { status: "passed" });
+      const { failure } = verifyStage({
+        id: "baseline", label: "Check baseline", inputs: [baseArtifact], patch: "", baseline: verifiedBaseline,
+      });
       if (failure) {
         throw new Error(
           `The check \`${failure.check}\` fails on an untouched checkout.\nCommand: ${failure.command}\n\n${failure.output}`,
@@ -438,9 +604,25 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     const agentBaseline = restoreBaseline(workspace);
     // Before the setup commands, because this is where the engine credential
     // is read: a missing one should cost seconds, not two dependency installs.
+    agentEnvironment = environmentFor(["agent.sbxenv.yaml", `${engine.name}.sbxenv.yaml`], {
+      name: agentSandbox,
+      engine: engine.name,
+      workspace,
+      input,
+      output: agentOutput,
+      config: effectiveConfigPath,
+      secretCommand,
+      ...(engine.cli ? { cli: engine.cli } : {}),
+      ...(engine.name === "opencode" ? { modelHost: new URL(engine.upstreamUrl).host } : {}),
+      ...(engine.name === "codex"
+        ? { accountId: hostValue(engine.accountIdCommand, "the ChatGPT account id") }
+        : {}),
+    });
     createSandbox(agentEnvironment, engine.credential.service);
     runSetup(agentSandbox, workspace);
     runSetup(verifierSandbox, verifiedWorkspace);
+    observer.finish("setup", { status: "passed" });
+    const beforeEvidence = captureEvidence("before", baseCommit, [baseArtifact]);
 
     let previousSignature = null;
     // A round with only review findings is publishable. If a later round
@@ -449,17 +631,42 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
 
     for (let round = 1; round <= maxRounds; round += 1) {
       result.rounds = round;
+      const implementationId = `implement-${round}`;
+      const policyId = `policy-${round}`;
+      observer.start(implementationId, {
+        label: "Implement", round,
+        inputs: [baseArtifact, ...taskArtifacts, ...(feedbackArtifact ? [feedbackArtifact] : [])],
+      });
       emit({ type: "round", round, maxRounds });
       const implement = runEngine("implement", round, round > 1 ? ["--feedback", feedbackPath] : []);
+      const patch = capturePatch(workspace, agentBaseline);
+      const policyErrors = validatePatch(config, patch).errors;
+
+      // Keep a policy-compliant candidate for diagnosis even after an engine
+      // failure. It only becomes a publishable result after verification.
+      const patchArtifact = !policyErrors.length && patch.trim()
+        ? recordFile(`candidate-${round}`, "candidate-patch", "Candidate patch", `round-${round}.patch`, patch)
+        : null;
+      const outputs = [...implement.outputs, ...(patchArtifact ? [patchArtifact] : [])];
+      observer.finish(implementationId, { status: implement.ok ? "passed" : "failed", reason: implement.reason, outputs });
       if (!implement.ok) {
         result.reason = implement.reason;
         break;
       }
 
-      const patch = capturePatch(workspace, agentBaseline);
-      lastPatch = patch;
-      const policyErrors = validatePatch(config, patch).errors;
-      const checkFailure = policyErrors.length === 0 ? verifyCandidate(patch, verifiedBaseline) : null;
+      lastPatch = policyErrors.length ? "" : patch;
+      observer.start(policyId, { label: "Check patch policy", round, inputs: patchArtifact ? [patchArtifact] : outputs });
+      const policyArtifact = recordFile(`${policyId}-result`, "policy", "Patch policy result",
+        `checks/${policyId}.json`, `${JSON.stringify({ errors: policyErrors }, null, 2)}\n`);
+      observer.finish(policyId, { status: policyErrors.length ? "failed" : "passed", outputs: [policyArtifact] });
+      const verificationInputs = [baseArtifact, policyArtifact, ...(patchArtifact ? [patchArtifact] : [])];
+      candidate = { round, patch, artifacts: verificationInputs, tree: null, evidence: [] };
+      const verification = policyErrors.length ? null : verifyStage({
+        id: `verify-${round}`, label: "Verify in clean sandbox", round,
+        inputs: verificationInputs, patch, baseline: verifiedBaseline,
+      });
+      const checkFailure = verification?.failure;
+      if (verification) candidate.artifacts.push(verification.artifact);
       let problems = policyErrors.length
         ? { patchErrors: policyErrors }
         : checkFailure
@@ -467,22 +674,35 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
           : null;
 
       if (!problems) {
+        candidate.tree = verification.tree;
         emit({ type: "checks-passed", round, maxRounds });
-        const review = reviewCandidate(round, patch, agentBaseline);
+        const evidence = captureEvidence("after", verification.tree, [verification.artifact, ...beforeEvidence], round);
+        candidate.evidence = [...beforeEvidence, ...evidence];
+        const reviewId = `review-${round}`;
+        observer.start(reviewId, { label: "Review", round, inputs: [...candidate.artifacts, ...candidate.evidence] });
+        const { review, outputs: reviewOutputs, reason } = reviewCandidate(round, patch, agentBaseline);
+        observer.finish(reviewId, {
+          status: !reviewEnabled ? "skipped" : !review ? "unavailable" : review.pass ? "passed" : "findings",
+          reason: reason ?? (reviewEnabled && !review ? "The review produced no usable verdict." : null),
+          outputs: reviewOutputs,
+        });
+        candidate.artifacts.push(...reviewOutputs);
         result.review = review;
         if (!review || review.pass) result.problems = null;
         if (!review) {
           result.status = "verified";
           result.reason = "The review produced no usable verdict.";
+          finalCandidate = candidate;
           break;
         }
         if (review.pass) {
           result.status = "verified";
+          finalCandidate = candidate;
           break;
         }
         result.status = "verified-with-findings";
         problems = { findings: review.findings };
-        lastVerified = { round, patch, review, problems };
+        lastVerified = { ...candidate, review, problems };
       } else {
         result.status = "failed";
       }
@@ -500,27 +720,49 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
         break;
       }
       emit({ type: "retry", round, maxRounds, summary });
-      writeFileSync(feedbackPath, feedbackDocument(round, maxRounds, problems));
+      const feedbackId = `feedback-${round}`;
+      observer.start(feedbackId, { label: "Send back for rework", round, inputs: candidate.artifacts });
+      const document = feedbackDocument(round, maxRounds, problems);
+      writeFileSync(feedbackPath, document);
+      feedbackArtifact = recordFile(`${feedbackId}-document`, "feedback", "Feedback for next round", `round-${round}-feedback.md`, document);
+      observer.finish(feedbackId, { status: "passed", reason: summary, outputs: [feedbackArtifact] });
     }
 
-    if (result.status === "failed" && lastVerified) {
+    if (!finalCandidate && lastVerified) {
       result.status = "verified-with-findings";
-      result.reason = `${result.reason} Kept the verified patch from round ${lastVerified.round}.`;
+      result.reason = `${result.reason ?? "Review findings remain."} Kept the verified patch from round ${lastVerified.round}.`;
       result.review = lastVerified.review;
       result.problems = lastVerified.problems;
       lastPatch = lastVerified.patch;
+      finalCandidate = lastVerified;
     }
 
     // Written only once the agent sandbox is gone, so nothing sandboxed can
     // replace the verified patch or the verdict afterwards.
     removeSandbox(agentEnvironment);
+    agentEnvironment = null;
+    if (finalCandidate) {
+      result.verifiedRound = finalCandidate.round;
+      result.verifiedTree = finalCandidate.tree;
+    }
+    const finalInputs = finalCandidate ? [...finalCandidate.artifacts, ...finalCandidate.evidence] : candidate?.artifacts ?? [];
+    observer.start("result", { label: "Archive result", inputs: finalInputs });
     const patchPath = join(output, "result.patch");
-    writeFileSync(patchPath, lastPatch);
-    writeFileSync(join(output, "usage.json"), `${JSON.stringify(sumUsage(engine, usages), null, 2)}\n`);
-    const resultPath = join(output, "result.json");
-    writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
-
+    const finalOutputs = [];
+    if (lastPatch.trim()) {
+      finalOutputs.push(recordFile("result-patch", finalCandidate ? "verified-patch" : "candidate-patch",
+        finalCandidate ? "Verified patch" : "Unverified result patch", "result.patch", lastPatch,
+        finalCandidate ? { revision: finalCandidate.tree } : {}));
+    } else writeFileSync(patchPath, lastPatch, { mode: 0o600 });
     const usage = sumUsage(engine, usages);
+    finalOutputs.push(recordFile("total-usage", "usage", "Total usage", "usage.json", `${JSON.stringify(usage, null, 2)}\n`));
+    const resultPath = join(output, "result.json");
+    writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
+    // The compatibility result may gain publication metadata below; its
+    // contents are not the immutable patch handoff.
+    finalOutputs.push(observer.artifact({ id: "result-json", kind: "result", label: "Run result", path: "result.json" }));
+    observer.finish("result", { status: result.status, reason: result.reason, outputs: finalOutputs });
+
     console.log(
       `Usage: ${usage.steps} steps, ${usage.totalTokens} tokens, $${usage.costUsd.toFixed(3)} over ${usage.calls} call(s).`,
     );
@@ -531,13 +773,35 @@ export async function runLoop({ projectName, taskDirectory, engineName, model, r
     }
     console.log(`Verified patch: ${patchPath}`);
     if (publish) {
-      const { publishPatch } = await import("./publish.mjs");
-      result.publication = await publishPatch({ project, config, taskDirectory, patchPath, result });
-      writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+      observer.start("publish", { label: "Publish draft pull request", inputs: [...finalOutputs, ...finalCandidate.evidence] });
+      try {
+        const { publishPatch } = await import("./publish.mjs");
+        const selectedImages = new Set(finalCandidate.evidence);
+        const visualEvidence = observer.snapshot().artifacts
+          .filter((artifact) => selectedImages.has(artifact.id))
+          .map((artifact) => ({ ...artifact, file: join(output, artifact.path) }));
+        result.publication = await publishPatch({ project, config, taskDirectory: input, patchPath, result, visualEvidence });
+        writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+        const outputs = [recordFile("publication", "publication", "Publication result", "publication.json",
+          `${JSON.stringify(result.publication, null, 2)}\n`)];
+        if (result.publication.url) outputs.push(observer.artifact({
+          id: "pull-request", kind: "pull-request", label: "Draft pull request", url: result.publication.url,
+        }));
+        observer.finish("publish", {
+          status: result.publication.published ? "passed" : "skipped",
+          reason: result.publication.reason ?? (result.publication.evidence?.status === "failed" ? result.publication.evidence.reason : null),
+          outputs,
+        });
+      } catch (error) {
+        observer.finish("publish", { status: "failed", reason: failureReason(error) });
+        const failure = new Error(failureReason(error), { cause: error });
+        failure.sprowiStatus = result.status;
+        throw failure;
+      }
     }
     return result;
   } finally {
-    removeSandbox(agentEnvironment);
+    if (agentEnvironment) removeSandbox(agentEnvironment);
     removeSandbox(verifierEnvironment);
     rmSync(temporaryRoot, { recursive: true, force: true });
   }
