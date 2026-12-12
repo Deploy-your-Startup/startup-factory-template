@@ -148,7 +148,8 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.match(readFileSync(join(factory, ".copier-answers.yml"), "utf8"), /v1.1.0/);
     // Without the outer runner's context, the nested run reports and fails on its own.
     const { NODE_TEST_CONTEXT, ...env } = process.env;
-    run("uv", ["run", "--locked", "python", "scripts/test.py"], factory, { env });
+    // This command runs the entire generated workspace suite, including browser tests.
+    run("uv", ["run", "--locked", "python", "scripts/test.py"], factory, { env, timeout: 600_000 });
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
