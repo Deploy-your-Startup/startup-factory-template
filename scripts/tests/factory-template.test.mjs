@@ -88,6 +88,23 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     writeFileSync(join(factory, "discovery/2025-01-01/README.md"), edition);
     writeFileSync(join(factory, "owner-notes.md"), "Only this instance\n");
     writeFileSync(join(factory, "README.md"), readFileSync(join(factory, "README.md"), "utf8") + "\nOwner customization.\n");
+    // GIVEN a generated workspace WHEN the owner names an argv THEN no tool is inferred or run.
+    const demo = join(factory, "projects/startups/contract-example");
+    mkdirSync(demo, {recursive: true});
+    init(demo);
+    const command = ["scripts/factory-interface.py", "contract-example", "touch", "never created"];
+    run(python, command, factory);
+    const contract = join(demo, "startup-interface.yaml");
+    assert.match(readFileSync(contract, "utf8"), /argv: \["touch", "never created"\]/);
+    assert.ok(!existsSync(join(factory, "never created")) && !existsSync(join(demo, "never created")));
+    assert.notEqual(spawnSync(python, command, {cwd:factory}).status, 0);
+    assert.notEqual(spawnSync(python, [command[0], "../tooling", "false"], {cwd:factory}).status, 0);
+    rmSync(demo, {recursive:true});
+    const line = join(factory, "factory.yaml");
+    const defaults = readFileSync(line, "utf8");
+    assert.match(defaults, /checks: \[checks.test\]/);
+    const ownerLine = defaults.replace("agent_turns: 60", "agent_turns: 75");
+    writeFileSync(line, ownerLine);
     const projectSettings = join(factory, "sprowi/projects/startup-factory.json");
     const ownerSettings = JSON.parse(readFileSync(projectSettings, "utf8"));
     ownerSettings.limits = { maxRounds: 1 };
@@ -101,6 +118,7 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.equal(readFileSync(join(factory, "projects.yaml"), "utf8"), ownerRegistry);
     commit(factory);
     const oldAnswers = readFileSync(join(factory, ".copier-answers.yml"), "utf8");
+    writeFileSync(join(source, "template/factory.yaml"), defaults.replace("agent_turns: 60", "agent_turns: 45"));
     writeFileSync(join(source, "template/SHARED-IMPROVEMENT.md"), "A new shared improvement\n");
     writeFileSync(join(source, "template/projects.yaml"), "projects: []\ntooling: []\n");
     writeFileSync(join(source, "template/sprowi/config.default.json"), "{}\n");
@@ -117,6 +135,7 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     // WHEN the real CLI applies it, THEN new shared files arrive and owner data survives.
     run(python, ["-m", "cli.startup", "template", "update", "--version", "v1.1.0"], factory);
     assert.equal(readFileSync(join(factory, "SHARED-IMPROVEMENT.md"), "utf8"), "A new shared improvement\n");
+    assert.equal(readFileSync(line, "utf8"), ownerLine);
     assert.equal(readFileSync(join(factory, "projects.yaml"), "utf8"), ownerRegistry);
     assert.equal(readFileSync(configPath, "utf8"), JSON.stringify(config));
     assert.equal(readFileSync(projectSettings, "utf8"), JSON.stringify(ownerSettings));

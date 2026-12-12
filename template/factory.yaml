@@ -1,0 +1,24 @@
+# Shared defaults for new feature runs in Startup Factory Hub.
+# A startup can override individual settings in its own factory.yaml.
+version: 1
+extends: hub
+workflows:
+  feature:
+    acceptance: plan
+    limits:
+      plan_revisions: 3
+      rework: 3
+    stations:
+      specify: {}
+      plan_review: {}
+      approval: {}
+      implement:
+        agent_turns: 60
+        step_seconds: 1800
+      verify:
+        checks: [checks.test]
+      review: {}
+      rework: {}
+      result: {}
+      stop: {}
+      feedback: {}
