@@ -184,3 +184,16 @@ For researched startup ideas, run `scripts/sprowi.sh ideas --engine claude`
 ideas are added to `ideas/` and committed; nothing is built or deployed.
 An optional macOS schedule works without Codex; see
 [daily discovery](docs/sprowi.md#daily-discovery-with-claude-or-codex).
+
+### Feature-Ergebnisse auf GitHub
+
+Im Factory Hub mit PR-Unterstützung öffnen erfolgreiche neue Feature-Läufe
+einen Draft-PR gegen `main`. Der GitHub-Zugang des Startups benötigt
+Schreibrechte für Contents und Pull requests. Ein Merge bleibt manuell.
+Unter `workflows.feature.publish` in `factory.yaml` setzt du die Vorgabe
+für alle Startups. Einzelne Startups können in ihrer eigenen Datei etwa
+`publish: {mode: branch}` für einen Push oder `publish: {mode: local}`
+für ein rein lokales Ergebnis wählen. Mit `automatic: false` startest du
+die Veröffentlichung selbst an der Ergebnisstation. Aktualisiere den Hub
+vor der Übernahme dieser Einstellung. Bestehende Portfolio-Dateien bleiben
+beim Template-Update erhalten.

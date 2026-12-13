@@ -5,6 +5,7 @@ extends: hub
 workflows:
   feature:
     acceptance: plan
+    publish: {mode: pull_request, automatic: true, draft: true, target: main}
     limits:
       plan_revisions: 3
       rework: 3
