@@ -24,6 +24,10 @@ and failed/skipped checks. Keep the separate CLI's required macOS onboarding E2E
 gate enabled. Before release, review documentation, license, CLI compatibility,
 public refs and template contents together. Use immutable release tags.
 
+Write GitHub release titles and notes in English for all Deploy Your Startup
+tooling, including templates, regardless of the conversation language. Review
+generated notes before publishing. See [release guidance](template/CONTRIBUTING.md#tooling-releases).
+
 ## User-facing writing
 
 Write Factory READMEs, setup instructions and command output for people using

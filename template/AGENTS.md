@@ -7,6 +7,10 @@ For work on the Startup Factory Hub application, use
 Read [VISION.md](VISION.md) before product, design or positioning changes.
 Keep personal portfolio data out of shared templates.
 
+Write GitHub release titles and notes in English for all Deploy Your Startup
+tooling, including templates, regardless of the conversation language. Review
+generated notes before publishing. See [release guidance](CONTRIBUTING.md#tooling-releases).
+
 ## Start with the task
 
 - Reusable Factory rules, docs and scripts: propose a PR in the shared template
