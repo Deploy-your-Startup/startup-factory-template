@@ -21,3 +21,15 @@ Turn personal experience into neutral, reproducible examples. Exclude startup
 names, private domains, production contexts, account IDs, credentials and task
 history. Share the explanation and the reusable improvement. Add integration and
 E2E coverage for affected behavior and state any remaining verification gaps.
+
+## Tooling releases
+
+Deploy Your Startup has an international audience. Use English for GitHub
+release titles, notes, changelog entries and upgrade instructions across all
+tooling repositories, including templates. Check generated text for untranslated
+PR titles and summaries. Keep commands and identifiers exact. When a control
+has a localized label, explain it in English and quote the label as it appears.
+
+To translate an existing release, edit its title and notes in place. Preserve
+links, credits, compatibility warnings and migration steps. Leave the tag,
+target commit and release assets unchanged.
