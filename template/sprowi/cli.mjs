@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ENGINES, hubRoot, loadConfig, readJson, registryProjects, resolveEngine, resolveProject, supportsSandboxSkillIsolation } from "./lib.mjs";
+import { ENGINES, hubRoot, readJson, registryProjects, resolveEngine, resolveProject, supportsSandboxSkillIsolation } from "./lib.mjs";
 import { evaluateSelectedIdea, experimentDirectory, makeIdeaTask, selectIdea } from "./experiment.mjs";
 
 const USAGE = `Sprowi · your startup companion
@@ -30,6 +30,8 @@ const USAGE = `Sprowi · your startup companion
   scripts/sprowi.sh run  <project> <task>       run the loop
   scripts/sprowi.sh check <project>             run the configured checks on an untouched checkout
   scripts/sprowi.sh ls   [project]              list configured projects and their tasks
+  scripts/sprowi.sh runs [--project <name>] [--run <id>] [--json]
+                                              show local run progress and results
   scripts/sprowi.sh doctor [--engine <name>]    check the machine before a run
   scripts/sprowi.sh test                       run publishing integration tests
   scripts/sprowi.sh github-setup [--name <n>] [--org <o>]
@@ -255,12 +257,29 @@ try {
     console.log(JSON.stringify({ experiment: experimentDirectory(rest[0]), ...result }, null, 2));
   } else if (command === "ls") {
     list(rest[0]);
+  } else if (command === "runs") {
+    const { values } = parseArgs({
+      args: rest,
+      options: { project: { type: "string" }, run: { type: "string" }, json: { type: "boolean" } },
+    });
+    const { readRuns } = await import("./run-observability.mjs");
+    const history = readRuns(join(hubRoot, "sprowi/runs"), values);
+    if (values.json) {
+      console.log(JSON.stringify(history, null, 2));
+    } else if (history.runs.length === 0) {
+      console.log("No matching Sprowi runs.");
+    } else {
+      for (const run of history.runs) {
+        console.log(`${run.id}  ${run.project}/${run.task ?? run.kind}  ${run.status}`);
+      }
+    }
   } else if (command === "github-setup") {
     const { values } = parseArgs({ args: rest, options: { name: { type: "string" }, org: { type: "string" } } });
     const { githubSetup } = await import("./github-setup.mjs");
     await githubSetup({ name: values.name, org: values.org });
   } else if (command === "test") {
-    const result = spawnSync(process.execPath, ["--test", ...["publish", "experiment", "agent", "discovery", "discovery-ideas"].map((name) => join(hubRoot, `sprowi/${name}.integration.test.mjs`))], { stdio: "inherit" });
+    const suites = ["publish", "experiment", "agent", "discovery", "discovery-ideas", "run-evidence", "run-observability"];
+    const result = spawnSync(process.execPath, ["--test", ...suites.map((name) => join(hubRoot, `sprowi/${name}.integration.test.mjs`))], { stdio: "inherit" });
     process.exit(result.status ?? 1);
   } else if (command === "doctor") {
     const { values } = parseArgs({ args: rest, options: { engine: { type: "string" } } });
@@ -271,7 +290,6 @@ try {
     await discoveryCommand(["run", "--fresh", ...rest]);
   } else if (command === "check") {
     if (!rest[0]) fail(USAGE);
-    loadConfig(rest[0]);
     const { runLoop } = await import("./run-local.mjs");
     await runLoop({ projectName: rest[0], checkOnly: true });
   } else if (command === "run") {
@@ -288,11 +306,6 @@ try {
     const [projectName, task] = positionals;
     if (!projectName || !task) fail(USAGE);
     const taskDirectory = existsSync(task) ? resolve(task) : join(hubRoot, "sprowi/tasks", projectName, task);
-    if (!existsSync(taskDirectory)) {
-      fail(`No such task: ${taskDirectory}\nCreate one with: scripts/sprowi.sh new ${projectName} <slug>`);
-    }
-    // Fails early and loudly when the project has no configuration yet.
-    loadConfig(projectName);
     const { runLoop } = await import("./run-local.mjs");
     await runLoop({
       projectName,

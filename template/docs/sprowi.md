@@ -23,11 +23,11 @@ sprowi/
   projects/<name>.json     per project: setupCommands and acceptanceCommands
   projects/<name>.review.md  optional, overrides review.default.md
   tasks/<name>/NNN-slug/   task.md, optional acceptance-tests.md and loop.md
-  runs/<name>/<timestamp>/ result.json, result.patch, usage.json, engine events
+  runs/<name>/<id>/       run.json, report.html, result files and evidence
   sandbox/                 sbxenv files and kits, one per engine
   run-local.mjs            the round loop (host)
   run-agent.mjs            one engine call (inside the agent sandbox)
-  run-commands.mjs         setup and acceptance commands (inside a sandbox)
+  run-commands.mjs         setup, acceptance and evidence commands (inside a sandbox)
   publish.mjs              branch, push, draft PR (host, after the sandbox is gone)
 ```
 
@@ -483,8 +483,50 @@ belong in the pull request) or `failed` (checks still fail, two rounds failed
 the same way, or the budget is gone). A later round that breaks the checks
 falls back to the last patch that passed them.
 
-`sprowi/runs/<project>/<timestamp>/` holds `result.json`, `result.patch`,
-`usage.json` and the raw engine events. It is gitignored.
+## Follow a run
+
+Open **Sprowi runs** in `/factory` to see the current station and earlier visits.
+Select a station to see the artifacts that went in and came out. Open its run
+report for the complete history and side-by-side images. You can also list runs
+from any terminal in the Factory.
+
+```bash
+scripts/sprowi.sh runs --project example-app
+scripts/sprowi.sh runs --project example-app --run <id> --json
+```
+
+The host updates `sprowi/runs/<project>/<id>/run.json` at each station. The same
+record generates `report.html`. A failed setup or publication remains visible,
+and a failed implementation can retain a policy-compliant candidate for
+diagnosis. The selected verified patch is marked separately. The run directory
+is gitignored and also contains the existing result, usage and engine files.
+Older runs appear with the results they recorded.
+
+### Capture before and after images
+
+For UI work, add an `evidence` recipe to the project’s Sprowi configuration.
+Point it at a browser test that uses controlled data. Have the test save a PNG
+for each named scene using the configured viewport and device scale factor 1.
+
+```json
+{
+  "evidence": {
+    "command": ["mise", "run", "e2e:capture"],
+    "scenarios": [{
+      "id": "opening-view",
+      "label": "Opening view",
+      "path": ".sprowi/screens/opening.png",
+      "viewport": {"width": 1280, "height": 980}
+    }]
+  }
+}
+```
+
+The path must be ignored by Git. Sprowi runs the same command against the base
+revision and each verified candidate in the verifier sandbox. Each PNG records
+its revision, viewport and SHA-256. A missing or invalid PNG is visible on the
+capture station. The run report only compares images from the same scene and
+viewport. Capture is optional and its outcome is separate from the test verdict.
 
 ## Publishing
 
@@ -492,6 +534,10 @@ falls back to the last patch that passed them.
 checkout is never touched — commits it, pushes `sprowi/<task>` and opens a draft
 pull request. It runs on the host, after the agent sandbox is gone, and never
 executes code from the patch.
+
+With a private `evidence_repo` configured in `projects.yaml`, publication also
+attaches complete image pairs from the selected round to the draft PR. The run
+records evidence delivery separately so an upload error leaves the PR accessible.
 
 The active `gh` account on this machine is not necessarily the one that owns
 these repositories, and a wrong account fails quietly: a private repository it

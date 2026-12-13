@@ -4,10 +4,11 @@
 // draft pull request.
 
 import { spawnSync } from "node:child_process";
-import { createSign } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, createSign } from "node:crypto";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
+import { hubRoot, isEvidenceViewport } from "./lib.mjs";
 
 function git(cwd, args, options = {}) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8", stdio: "pipe", ...options });
@@ -177,7 +178,147 @@ async function resolveCredentials(slug, config) {
   return { environment: {} };
 }
 
-export async function publishPatch({ project, config, taskDirectory, patchPath, result }) {
+function selectVisualPairs(artifacts, result) {
+  const grouped = new Map();
+  for (const artifact of artifacts) {
+    if (!artifact.pairId || !["before", "after"].includes(artifact.side)) continue;
+    const pair = grouped.get(artifact.pairId) ?? {};
+    if (pair[artifact.side]) throw new Error("Ambiguous visual evidence pair.");
+    pair[artifact.side] = artifact;
+    grouped.set(artifact.pairId, pair);
+  }
+  return [...grouped.values()].filter(({ before, after }) =>
+    before && after &&
+    isEvidenceViewport(before.viewport) && isEvidenceViewport(after.viewport) &&
+    before.viewport.width === after.viewport.width && before.viewport.height === after.viewport.height &&
+    (!result.baseCommit || before.revision === result.baseCommit) &&
+    (!result.verifiedTree || after.revision === result.verifiedTree),
+  );
+}
+
+function evidenceLinks(output, repository, folder, files) {
+  const expected = new Set(files.map((file) => basename(file)));
+  const links = new Map();
+  const prefix = `https://github.com/${repository}/blob/`;
+  let uploadedCommit = null;
+  for (const line of output.trim().split("\n")) {
+    const match = /^!\[([a-zA-Z0-9_.-]+\.png)\]\(([^\s)]+)\)$/.exec(line);
+    if (!match) throw new Error("The uploader returned an invalid screenshot link.");
+    const [, name, url] = match;
+    const revision = url.slice(prefix.length).split("/", 1)[0];
+    if (!expected.delete(name) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision) ||
+        url !== `${prefix}${revision}/${folder}/${name}?raw=true` ||
+        (uploadedCommit && revision !== uploadedCommit)) {
+      throw new Error("The uploader returned a link outside the expected evidence location.");
+    }
+    uploadedCommit = revision;
+    links.set(name, url);
+  }
+  if (expected.size) throw new Error("The uploader did not return every screenshot link.");
+  return links;
+}
+
+function markdownLabel(label) {
+  return String(label).replace(/[\r\n]/g, " ").replace(/[\\`*_{}\[\]()#+.!<>|-]/g, "\\$&");
+}
+
+function uploadVisualEvidence({ project, credentials, result, visualEvidence, pullRequest, descriptionPath, body }) {
+  try {
+    const pairs = selectVisualPairs(visualEvidence, result);
+    if (!pairs.length) return { status: "skipped", reason: "No complete before-and-after screenshot pairs." };
+    const pull = /^https:\/\/github\.com\/([a-z0-9_.-]+\/[a-z0-9_.-]+)\/pull\/([1-9]\d*)$/i.exec(pullRequest);
+    if (!pull || pull[1].toLowerCase() !== project.slug.toLowerCase()) {
+      throw new Error("The pull request URL does not match the published project.");
+    }
+
+    const registry = spawnSync(join(hubRoot, "scripts/registry.sh"), ["evidence-repo"], { encoding: "utf8" });
+    if (registry.status !== 0) throw new Error("The configured evidence repository could not be read.");
+    const repository = registry.stdout.trim();
+    if (!repository) return { status: "skipped", reason: "No evidence repository is configured." };
+    if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repository)) {
+      throw new Error("The configured evidence repository name is invalid.");
+    }
+    if (repository.toLowerCase() === project.slug.toLowerCase()) {
+      throw new Error("The evidence repository must be separate from the published project.");
+    }
+
+    // Installation tokens are scoped to the project. The evidence repository
+    // uses the host's existing GitHub account in that case.
+    const evidenceEnvironment = credentials.push ? {} : credentials.environment;
+    const visibility = gh(["repo", "view", repository, "--json", "visibility", "--jq", ".visibility"],
+      evidenceEnvironment, { allowFailure: true });
+    if (visibility.status !== 0 || visibility.stdout.trim() !== "PRIVATE") {
+      throw new Error("The configured evidence repository is missing, inaccessible or not private.");
+    }
+
+    const screenshots = pairs.flatMap(({ before, after }) => [before, after]);
+    const files = screenshots.map(({ file }) => file);
+    if (files.some((file) => typeof file !== "string" || !isAbsolute(file) ||
+        !/^[a-zA-Z0-9_.-]+\.png$/.test(basename(file)) || !lstatSync(file, { throwIfNoEntry: false })?.isFile()) ||
+        new Set(files.map((file) => basename(file))).size !== files.length) {
+      throw new Error("The visual evidence files are invalid or have duplicate names.");
+    }
+    for (const { file, sha256 } of screenshots) {
+      if (sha256 && createHash("sha256").update(readFileSync(file)).digest("hex") !== sha256) {
+        throw new Error("A visual evidence file changed after capture.");
+      }
+    }
+
+    const directory = mkdtempSync(join(tmpdir(), "sprowi-evidence-upload-"));
+    let upload;
+    try {
+      // The CLI can create a repository on first use. Disallow that request
+      // even if the repository becomes inaccessible after our preflight.
+      writeFileSync(join(directory, "gh"), `#!/bin/sh
+case "$1/$2" in
+  repo/view|repo/clone) [ "$3" = "$SPROWI_EVIDENCE_REPO" ] || exit 1 ;;
+  auth/git-credential) ;;
+  *) exit 1 ;;
+esac
+PATH="$SPROWI_EVIDENCE_PATH"
+export PATH
+exec gh "$@"
+`, { mode: 0o700 });
+      upload = spawnSync("startup", ["evidence", "upload", "--pr", pullRequest, "--repo", repository, ...files], {
+        cwd: hubRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ...evidenceEnvironment,
+          PATH: `${directory}:${process.env.PATH ?? ""}`,
+          SPROWI_EVIDENCE_PATH: process.env.PATH ?? "",
+          SPROWI_EVIDENCE_REPO: repository,
+        },
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+    if (upload.status !== 0) throw new Error("The visual evidence uploader failed.");
+    const folder = `${pull[1].split("/")[1]}/pr-${pull[2]}`;
+    const links = evidenceLinks(upload.stdout, repository, folder, files);
+    const notes = pairs.flatMap(({ before, after }) => {
+      const { width, height } = before.viewport;
+      return [
+        `### ${markdownLabel(before.label)} · ${width} × ${height} viewport`,
+        "", "**Before**", "", `![Before](${links.get(basename(before.file))})`,
+        "", "**After**", "", `![After](${links.get(basename(after.file))})`, "",
+      ];
+    });
+    writeFileSync(descriptionPath, [body, "", "## Visual evidence", "", ...notes].join("\n"), { mode: 0o600 });
+    const edit = gh(["pr", "edit", pullRequest, "--body-file", descriptionPath], credentials.environment, { allowFailure: true });
+    if (edit.status !== 0) throw new Error("The evidence uploaded, but the pull request description could not be updated.");
+    return { status: "attached", repository, pairs: pairs.length, links: [...links.values()] };
+  } catch (error) {
+    // The branch and pull request already exist. Optional evidence cannot
+    // invalidate publication, and child process output may include secrets.
+    return {
+      status: "failed",
+      reason: error.code ? "The visual evidence files could not be prepared." : error.message,
+    };
+  }
+}
+
+export async function publishPatch({ project, config, taskDirectory, patchPath, result, visualEvidence = [] }) {
   const patch = readFileSync(patchPath, "utf8");
   if (!patch.trim()) {
     console.log("Nothing to publish: the verified patch is empty.");
@@ -205,14 +346,18 @@ export async function publishPatch({ project, config, taskDirectory, patchPath, 
   // untouched, whatever happens below.
   const worktree = mkdtempSync(join(tmpdir(), `sprowi-publish-${project.name}-`));
   rmSync(worktree, { recursive: true, force: true });
-  git(project.path, ["worktree", "add", "-b", branch, worktree, "HEAD"]);
+  const baseCommit = result.baseCommit ?? "HEAD";
+  git(project.path, ["worktree", "add", "--detach", worktree, baseCommit]);
 
   try {
     const apply = git(worktree, ["apply", patchPath], { allowFailure: true });
     if (apply.status !== 0) {
-      throw new Error(`The verified patch no longer applies to HEAD: ${apply.stderr.trim()}`);
+      throw new Error(`The verified patch no longer applies to its base revision: ${apply.stderr.trim()}`);
     }
     git(worktree, ["add", "--all"]);
+    if (result.verifiedTree && git(worktree, ["write-tree"]).stdout.trim() !== result.verifiedTree) {
+      throw new Error("The publication tree does not match the independently verified tree.");
+    }
 
     const taskText = existsSync(join(taskDirectory, config.inputFiles.task))
       ? readFileSync(join(taskDirectory, config.inputFiles.task), "utf8")
@@ -243,6 +388,7 @@ export async function publishPatch({ project, config, taskDirectory, patchPath, 
       "-c", `user.email=${author.email}`,
       "commit", "--quiet", "-m", `${title}\n\nTask: ${result.task}\nEngine: ${result.engine}\n`,
     ]);
+    git(worktree, ["branch", branch, "HEAD"]);
 
     if (credentials.push) {
       // The token reaches git through a credential helper reading the
@@ -282,13 +428,16 @@ export async function publishPatch({ project, config, taskDirectory, patchPath, 
       environment,
     ).stdout.trim();
 
-    console.log(`Draft pull request: ${pullRequest}`);
+    const url = pullRequest.split("\n").pop();
+    console.log(`Draft pull request: ${url}`);
+    const evidence = uploadVisualEvidence({ project, credentials, result, visualEvidence, pullRequest: url, descriptionPath, body });
     return {
       published: true,
       branch,
       baseBranch,
       author: author.name,
-      url: pullRequest.split("\n").pop(),
+      url,
+      evidence,
     };
   } finally {
     git(project.path, ["worktree", "remove", "--force", worktree], { allowFailure: true });

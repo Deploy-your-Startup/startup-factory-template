@@ -173,6 +173,58 @@ export function validateConfig(config) {
     }
   }
   if (!config.allowedPaths?.length) errors.push("allowedPaths is empty.");
+  return [...errors, ...validateEvidenceConfig(config.evidence)];
+}
+
+export const MAX_EVIDENCE_SCENARIOS = 8;
+export const MAX_EVIDENCE_DIMENSION = 4096;
+const EVIDENCE_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+export function isEvidencePath(path) {
+  return typeof path === "string" && path.length <= 240 && path.endsWith(".png") &&
+    path.split("/").every((component) => /^[\w.-]+$/.test(component) &&
+      ![".", "..", ".git"].includes(component.toLowerCase()));
+}
+
+export function isEvidenceViewport(viewport) {
+  return [viewport?.width, viewport?.height].every((value) =>
+    Number.isInteger(value) && value >= 1 && value <= MAX_EVIDENCE_DIMENSION);
+}
+
+export function validateEvidenceConfig(evidence) {
+  if (evidence === undefined) return [];
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    return ["evidence must be an object with a command and scenarios."];
+  }
+  const errors = [];
+  if (!Array.isArray(evidence.command) || !evidence.command[0]?.length ||
+      evidence.command.some((argument) => typeof argument !== "string" || argument.includes("\0"))) {
+    errors.push("evidence.command must be a non-empty argv array.");
+  }
+  if (!Array.isArray(evidence.scenarios) || evidence.scenarios.length < 1 ||
+      evidence.scenarios.length > MAX_EVIDENCE_SCENARIOS) {
+    errors.push(`evidence.scenarios must contain 1 to ${MAX_EVIDENCE_SCENARIOS} scenarios.`);
+    return errors;
+  }
+  const ids = new Set();
+  const paths = new Set();
+  for (const [index, scenario] of evidence.scenarios.entries()) {
+    const item = `evidence.scenarios[${index}]`;
+    if (typeof scenario?.id !== "string" || !EVIDENCE_ID.test(scenario.id) || ids.has(scenario.id)) {
+      errors.push(`${item}.id must be a unique lowercase identifier of 1 to 48 characters.`);
+    }
+    if (typeof scenario?.label !== "string" || !scenario.label.trim() || scenario.label.length > 120) {
+      errors.push(`${item}.label must contain 1 to 120 characters.`);
+    }
+    if (!isEvidencePath(scenario?.path) || paths.has(scenario.path.toLowerCase())) {
+      errors.push(`${item}.path must be a unique repository-relative PNG path.`);
+    }
+    if (!isEvidenceViewport(scenario?.viewport)) {
+      errors.push(`${item}.viewport must specify width and height in pixels from 1 to ${MAX_EVIDENCE_DIMENSION}.`);
+    }
+    if (typeof scenario?.id === "string") ids.add(scenario.id);
+    if (typeof scenario?.path === "string") paths.add(scenario.path.toLowerCase());
+  }
   return errors;
 }
 

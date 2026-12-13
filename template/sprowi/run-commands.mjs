@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
 // Runs one group of trusted commands from the configuration, in order, and
-// stops at the first failure. Used twice: once to prepare a workspace
-// (setupCommands) and once to verify a patch (acceptanceCommands). The
-// commands come from the hub configuration, never from the agent.
+// stops at the first failure. It prepares a workspace, verifies patches and
+// optionally captures visual evidence. Commands come from the hub configuration.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -21,6 +20,10 @@ const { values: options } = parseArgs({
 });
 
 const config = readJson(options.config);
+if (options.group === "evidence" && config.evidence) {
+  const { prepareEvidenceCapture } = await import("./run-evidence.mjs");
+  prepareEvidenceCapture(process.cwd(), config.evidence);
+}
 // Enough to hold the tail the feedback keeps, without buffering a whole run.
 const CAPTURED_CHARACTERS = 64_000;
 
@@ -48,7 +51,10 @@ function runCheck(command, args) {
   });
 }
 
-for (const [check, [command, ...args]] of Object.entries(config[options.group] ?? {})) {
+const commands = options.group === "evidence"
+  ? config.evidence ? { "visual-evidence": config.evidence.command } : {}
+  : config[options.group] ?? {};
+for (const [check, [command, ...args]] of Object.entries(commands)) {
   console.log(`--- ${check}: ${[command, ...args].join(" ")}`);
   const { status, output } = await runCheck(command, args);
   if (status !== 0) {

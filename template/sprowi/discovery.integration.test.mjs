@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -112,8 +112,143 @@ else{
     child.on("close", (status) => { clearTimeout(timeout); resolve({ status, stdout, stderr }); });
   });
   const run = (args, extra) => invoke(["discover", ...args], extra);
-  return { root, factory, research, run, ideas: (args = []) => invoke(["ideas", ...args]), git, close: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, factory, research, run, invoke, ideas: (args = []) => invoke(["ideas", ...args]), git, close: () => rmSync(root, { recursive: true, force: true }) };
 }
+
+test("GIVEN a task and an image recipe WHEN Sprowi runs THEN the verified handoffs and both captures are preserved", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const task = join(f.factory, "sprowi/tasks/startup-factory/001-observe");
+  mkdirSync(task, { recursive: true });
+  writeFileSync(join(task, "task.md"), "Record the three fixture ideas.\n");
+  const configPath = join(f.factory, "sprowi/projects/startup-factory.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  config.evidence = {
+    command: ["node", "capture-fixture.mjs"],
+    scenarios: [{ id: "opening", label: "Opening view", path: ".captures/opening.png", viewport: { width: 2, height: 1 } }],
+  };
+  writeFileSync(configPath, JSON.stringify(config));
+  writeFileSync(join(f.factory, "capture-fixture.mjs"), `
+    import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+    import { crc32, deflateSync } from "node:zlib";
+    function chunk(name, data = Buffer.alloc(0)) {
+      const size = Buffer.alloc(4), checksum = Buffer.alloc(4);
+      const content = Buffer.concat([Buffer.from(name), data]);
+      size.writeUInt32BE(data.length); checksum.writeUInt32BE(crc32(content));
+      return Buffer.concat([size, content, checksum]);
+    }
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(2); header.writeUInt32BE(1, 4); header[8] = 8; header[9] = 2;
+    const pixels = Buffer.alloc(7);
+    if (existsSync("ideas/001-customer-1.md")) pixels[1] = 255;
+    mkdirSync(".captures", { recursive: true });
+    writeFileSync(".captures/opening.png", Buffer.concat([
+      Buffer.from([137,80,78,71,13,10,26,10]), chunk("IHDR", header),
+      chunk("IDAT", deflateSync(pixels)), chunk("IEND"),
+    ]));
+  `);
+  const ignorePath = join(f.factory, ".gitignore");
+  writeFileSync(ignorePath, `${readFileSync(ignorePath, "utf8")}/.captures/\n`);
+  f.git("add", "--all");
+  f.git("commit", "-qm", "Configure fixture screenshot");
+  const baseCommit = f.git("rev-parse", "HEAD").trim();
+  const completed = await f.invoke(["run", "startup-factory", "001-observe", "--rounds", "1"]);
+  assert.equal(completed.status, 0, completed.stdout + completed.stderr);
+  const listing = await f.invoke(["runs", "--json"]);
+  assert.equal(listing.status, 0, listing.stderr);
+  const [record] = JSON.parse(listing.stdout).runs;
+  assert.equal(record.baseCommit, baseCommit);
+  assert.equal(record.status, "verified");
+  assert.deepEqual(record.stages.map(({ id }) => id), ["prepare", "setup", "evidence-baseline", "implement-1", "policy-1", "verify-1", "evidence-1", "review-1", "result"]);
+  const implementation = record.stages.find(({ id }) => id === "implement-1");
+  const verification = record.stages.find(({ id }) => id === "verify-1");
+  assert.ok(implementation.outputs.includes("candidate-1") && verification.inputs.includes("candidate-1"));
+  const result = JSON.parse(readFileSync(join(record.directory, "result.json"), "utf8"));
+  const images = record.artifacts.filter(({ kind }) => kind === "screenshot");
+  assert.equal(images.length, 2);
+  assert.equal(images[0].revision, baseCommit);
+  assert.equal(images[1].revision, result.verifiedTree);
+  assert.notEqual(images[0].sha256, images[1].sha256);
+  assert.deepEqual(images.map(({ pairId }) => pairId), ["opening", "opening"]);
+  assert.match(readFileSync(join(record.directory, "report.html"), "utf8"), /id="pair-opening"/);
+  const mounts = JSON.parse(readFileSync(join(f.root, "sandboxes.json"), "utf8"));
+  assert.ok(Object.values(mounts).every(({ output }) => !output.startsWith(f.factory)));
+});
+
+test("GIVEN a missing task WHEN a registered project run cannot start THEN the prepare failure remains visible", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const attempt = await f.invoke(["run", "startup-factory", "missing"]);
+  assert.equal(attempt.status, 1);
+  assert.match(attempt.stderr, /No such task/);
+  const listing = await f.invoke(["runs", "--json"]);
+  assert.equal(listing.status, 0, listing.stderr);
+  const [record] = JSON.parse(listing.stdout).runs;
+  assert.equal(record.status, "failed");
+  assert.deepEqual(record.stages.map(({ id, status }) => [id, status]), [["prepare", "failed"]]);
+});
+
+test("GIVEN the model runs out of budget WHEN a candidate exists THEN the failed attempt retains a diagnostic patch", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const task = join(f.factory, "sprowi/tasks/startup-factory/001-budget");
+  mkdirSync(task, { recursive: true });
+  writeFileSync(join(task, "task.md"), "Record the three fixture ideas.\n");
+  const path = join(f.factory, "sprowi/config.default.json");
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  config.engines.claude.limits.maxTotalTokens = 10;
+  writeFileSync(path, JSON.stringify(config));
+  f.git("add", "--all");
+  f.git("commit", "-qm", "Configure a fixture budget");
+  const attempt = await f.invoke(["run", "startup-factory", "001-budget", "--rounds", "1"]);
+  assert.equal(attempt.status, 1);
+  assert.match(attempt.stderr, /The run budget is used up/);
+  const listing = await f.invoke(["runs", "--json"]);
+  assert.equal(listing.status, 0, listing.stderr);
+  const [record] = JSON.parse(listing.stdout).runs;
+  const implementation = record.stages.find(({ id }) => id === "implement-1");
+  assert.equal(implementation.status, "failed");
+  assert.ok(implementation.outputs.includes("candidate-1"));
+  assert.match(readFileSync(join(record.directory, "round-1.patch"), "utf8"), /new file mode/);
+  assert.equal(readFileSync(join(record.directory, "result.patch"), "utf8"), "");
+  assert.ok(!record.artifacts.some(({ kind }) => kind === "verified-patch"));
+});
+
+test("GIVEN a task input is a symbolic link WHEN preparing a run THEN its target is not archived", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const task = join(f.factory, "sprowi/tasks/startup-factory/001-linked");
+  mkdirSync(task, { recursive: true });
+  const linked = join(f.root, "local-file");
+  writeFileSync(linked, "outside the task checkout\n");
+  symlinkSync(linked, join(task, "task.md"));
+  const attempt = await f.invoke(["run", "startup-factory", "001-linked"]);
+  assert.equal(attempt.status, 1);
+  assert.match(attempt.stderr, /regular file/);
+  assert.doesNotMatch(attempt.stdout + attempt.stderr, /outside the task checkout/);
+  const [record] = JSON.parse((await f.invoke(["runs", "--json"])).stdout).runs;
+  assert.equal(record.status, "failed");
+  assert.ok(!existsSync(join(record.directory, "inputs/task.md")));
+});
+
+test("GIVEN a check advances HEAD WHEN verification completes THEN the changed checkout is rejected", async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const configPath = join(f.factory, "sprowi/projects/startup-factory.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  config.acceptanceCommands = { commit: ["git", "commit", "--allow-empty", "-qm", "unexpected revision"] };
+  writeFileSync(configPath, JSON.stringify(config));
+  f.git("add", "--all");
+  f.git("commit", "-qm", "Configure fixture check");
+  const check = await f.invoke(["check", "startup-factory"]);
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /checks changed the candidate checkout/);
+  const [record] = JSON.parse((await f.invoke(["runs", "--json"])).stdout).runs;
+  const baseline = record.stages.find(({ id }) => id === "baseline");
+  assert.equal(record.status, "failed");
+  assert.equal(baseline.status, "failed");
+  assert.deepEqual(baseline.outputs, ["baseline-result"]);
+});
 
 test("GIVEN a completed day WHEN asking for ideas for one startup THEN a fresh focused batch is filed into ideas/ beside the daily one", async () => {
   const f = fixture();
