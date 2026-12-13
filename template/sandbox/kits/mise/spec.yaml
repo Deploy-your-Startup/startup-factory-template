@@ -2,7 +2,7 @@
 # Supply Node/npm and pinned mise to every agent and the credential-free verifier.
 schemaVersion: '3'
 kind: mixin
-displayName: sprowi-mise
+displayName: factory-mise
 capabilities:
 - type: com.docker.sandbox/network-policy@1
   config:

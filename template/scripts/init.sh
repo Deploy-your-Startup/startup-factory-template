@@ -12,14 +12,10 @@ projects_yaml="$root_dir/projects.yaml"
 
 has_tty() { { : </dev/tty; } 2>/dev/null; }
 
-with_sprowi=0
 for argument in "$@"; do
   case "$argument" in
-    --with-sprowi) with_sprowi=1 ;;
     -h|--help)
-      printf 'Usage: %s [--with-sprowi]\n\n' "$(basename "$0")"
-      printf '  --with-sprowi  also set up Sprowi, the agent loop (beta): Docker Sandboxes\n'
-      printf '               and the engine credential. See docs/sprowi.md.\n'
+      printf 'Usage: %s\n\n' "$(basename "$0")"
       exit 0
       ;;
     *)
@@ -91,14 +87,12 @@ registry_startups="$("$script_dir/registry.sh" startups)" || exit 1
 registry_tooling="$("$script_dir/registry.sh" tooling)" || exit 1
 registry_deployed="$("$script_dir/registry.sh" deployed)" || exit 1
 
-# --- Phase 2: Install CLI and hub skills ---
+# --- Phase 2: Install CLI skill ---
 # A first-time setup may have no coding agent yet; that is not an error.
 has_agent=0
-factory_agents=()
 for agent_entry in '.claude:claude-code' '.codex:codex' '.config/opencode:opencode'; do
   if [ -d "$HOME/${agent_entry%%:*}" ]; then
     has_agent=1
-    factory_agents+=("${agent_entry#*:}")
   fi
 done
 if [ "$has_agent" -eq 1 ]; then
@@ -109,28 +103,6 @@ if [ "$has_agent" -eq 1 ]; then
 else
   echo "  - No coding agent found. After installing one, run: startup skills install"
 fi
-
-echo "Installing startup-factory skills..."
-
-if [ "$has_agent" -eq 0 ]; then
-  echo "  - After setting up your coding agent, rerun scripts/init.sh to install Factory skills."
-else
-  if ! gh skill install --help >/dev/null 2>&1; then
-    echo "Factory skills need a newer GitHub CLI with gh skills support. Update gh and rerun scripts/init.sh." >&2
-    exit 1
-  fi
-  for skill in sprowi-task idea-personas; do
-    for agent in "${factory_agents[@]}"; do
-      echo "  Installing $skill for $agent..."
-      if ! (cd "$root_dir" && gh skills install "$root_dir" "$skill" --from-local --agent "$agent" --scope project --force); then
-        echo "Factory skill installation failed. Fix the error above and rerun scripts/init.sh." >&2
-        exit 1
-      fi
-    done
-  done
-fi
-
-echo ""
 
 # --- Phase 3: Clone projects ---
 echo "Cloning projects from $projects_yaml..."
@@ -308,132 +280,5 @@ if command -v kubectl &>/dev/null; then
   fi
 fi
 
-# --- Phase 5: Sprowi (beta, opt-in) ---
-if [ "$with_sprowi" -eq 1 ]; then
-  echo "Setting up Sprowi, the agent loop (beta)..."
-  echo ""
-
-  sprowi_missing=0
-  for tool in docker sbx mise; do
-    if command -v "$tool" &>/dev/null; then
-      echo -e "  ${GREEN}✓${NC} $tool"
-    else
-      echo -e "  ${RED}✗${NC} $tool — not found in PATH"
-      sprowi_missing=$((sprowi_missing + 1))
-    fi
-  done
-
-  if [ "$sprowi_missing" -gt 0 ]; then
-    echo ""
-    echo -e "${RED}Sprowi needs $sprowi_missing more tool(s):${NC}"
-    echo "  docker:  Docker Desktop 4.58 or newer"
-    echo "  sbx:     brew install sbx"
-    echo "  mise:    brew install mise"
-  else
-    # sbx resolves the engine credential on the host while it creates a
-    # sandbox, so it has to be signed in before the first run, not during it.
-    if sbx ls --json &>/dev/null; then
-      echo -e "  ${GREEN}✓${NC} sbx signed in"
-    else
-      echo -e "  ${YELLOW}⊘${NC} sbx not signed in"
-      if has_tty; then
-        printf '    Run `sbx login && sbx policy init balanced` now? [Y/n] '
-        read -r proceed </dev/tty
-        case "${proceed:-y}" in
-          n|N) echo "    skipped — run it before the first Sprowi run" ;;
-          *) sbx login && sbx policy init balanced ;;
-        esac
-      else
-        echo "    Run: sbx login && sbx policy init balanced"
-      fi
-    fi
-
-    echo ""
-    # The engine and its Keychain service name both come from the Sprowi config,
-    # so there is no second place where these names could drift.
-    default_engine="$(yq -r '.engine' "$root_dir/sprowi/config.default.json")"
-    echo "  Engine credentials (one is enough; the default engine is $default_engine):"
-
-    # A newline-separated list rather than arrays: macOS ships bash 3.2, where
-    # expanding an empty array under `set -u` is an error.
-    sprowi_present=0
-    sprowi_missing=""
-    while IFS=$'\t' read -r engine service; do
-      if security find-generic-password -a "$USER" -s "$service" >/dev/null 2>&1; then
-        echo -e "    ${GREEN}✓${NC} $engine ($service)"
-        sprowi_present=$((sprowi_present + 1))
-      else
-        echo -e "    ${YELLOW}⊘${NC} $engine ($service) — not in the Keychain"
-        # The default engine goes first, so a fresh machine is offered the one
-        # credential it actually needs before any of the alternatives.
-        entry="$engine"$'\t'"$service"$'\n'
-        if [ "$engine" = "$default_engine" ]; then
-          sprowi_missing="$entry$sprowi_missing"
-        else
-          sprowi_missing="$sprowi_missing$entry"
-        fi
-      fi
-    done < <(yq -r '.engines | to_entries[] | [.key, .value.credential.service] | @tsv' "$root_dir/sprowi/config.default.json")
-
-    if [ "$sprowi_present" -eq 0 ]; then
-      echo ""
-      echo "  The canonical values live in the Passwords app under exactly these"
-      echo "  names, like the vault passwords: on another machine you import them"
-      echo "  from there instead of creating new ones. The Keychain entry is only"
-      echo "  this machine's copy, and sbx is the only thing that reads it."
-      echo ""
-      echo "  Nothing in Passwords yet? The default engine's token is minted once:"
-      claude_service="$(yq -r '.engines.claude.credential.service' "$root_dir/sprowi/config.default.json")"
-      echo "    claude setup-token     # then save it in Passwords as $claude_service"
-      echo ""
-
-      # A secret is only ever entered interactively on the owner's Mac, never
-      # from a non-interactive (agent) session.
-      if ! has_tty; then
-        echo "  Not an interactive terminal — import them yourself:"
-        while IFS=$'\t' read -r engine service; do
-          [ -n "$service" ] || continue
-          echo "    security add-generic-password -U -a \"\$USER\" -s $service -T \"\" -w"
-        done <<< "$sprowi_missing"
-      else
-        open -a Passwords >/dev/null 2>&1 || true
-        while IFS=$'\t' read -r engine service; do
-          [ -n "$service" ] || continue
-          default_answer="n"
-          prompt="[y/N]"
-          if [ "$engine" = "$default_engine" ]; then
-            default_answer="y"
-            prompt="[Y/n]"
-          fi
-          printf '  Import %s from Passwords now? %s ' "$service" "$prompt"
-          read -r proceed </dev/tty
-          case "${proceed:-$default_answer}" in
-            y|Y) ;;
-            *) echo "    skipped $service"; continue ;;
-          esac
-          echo "    Copy the value of \"$service\" from Passwords, then paste it below."
-          # `security` reads the value from its own hidden prompt, so the secret
-          # is never a shell variable and never appears in the argument list —
-          # unlike passing it as -w <value>. It asks twice, to confirm.
-          # -T "" trusts no application: every read shows a macOS dialog, which
-          # is one confirmation per Sprowi run and deliberate.
-          if security add-generic-password -U -a "$USER" -s "$service" -T "" -w; then
-            echo -e "    ${GREEN}✓${NC} imported $service"
-            echo "    That is enough to run Sprowi; the other engines stay optional."
-            break
-          fi
-          echo -e "    ${RED}✗${NC} $service not stored"
-        done <<< "$sprowi_missing"
-      fi
-    fi
-
-    echo ""
-    echo "  Next: scripts/sprowi.sh init <project> && scripts/sprowi.sh check <project>"
-  fi
-  echo ""
-fi
 
 echo "Done! Projects are in $root_dir/projects/"
-if [ "$with_sprowi" -eq 0 ]; then
-  echo "Sprowi (agent loop, beta) is not set up. Add --with-sprowi to include it."
-fi

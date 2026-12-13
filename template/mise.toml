@@ -3,10 +3,6 @@ monorepo_root = true
 [tools]
 node = "24"
 
-[tasks."sprowi:test"]
-description = "Exercise Sprowi publishing and idea experiments through the real CLI"
-run = "scripts/sprowi.sh test"
-
 [monorepo]
 config_roots = [
   "projects/startups/*",
@@ -19,5 +15,5 @@ description = "Report drift between projects.yaml and the checkouts under projec
 run = "scripts/registry.sh check"
 
 [tasks.test]
-description = "Check the Factory scripts and Sprowi workflows locally"
+description = "Check the Factory scripts locally"
 run = "uv run --locked python scripts/test.py"

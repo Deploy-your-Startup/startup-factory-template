@@ -5,7 +5,7 @@
 # hosts have to be reachable too. Pull-only: no sandbox holds a registry token.
 schemaVersion: '3'
 kind: mixin
-displayName: sprowi-images
+displayName: factory-images
 capabilities:
 - type: com.docker.sandbox/network-policy@1
   config:
