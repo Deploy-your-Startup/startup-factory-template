@@ -20,7 +20,6 @@ environment = {
 # A caller's checkout must not replace the CLI selected by this repository.
 environment.pop("PYTHONPATH", None)
 tests = sorted((root / "scripts/tests").glob("*.test.mjs"))
-tests += sorted((root / "sprowi").glob("*.integration.test.mjs"))
 raise SystemExit(
     subprocess.call(["node", "--test", *map(str, tests)], cwd=root, env=environment)
 )

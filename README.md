@@ -39,33 +39,11 @@ Factory without Git or GitHub, run `startup factory init --github --project-dir
 <folder>`. Template updates need this committed history. Startups created in
 `projects/startups` are registered automatically once their Git remote exists,
 including when bootstrap needs to resume. Deployment status remains unset until
-live verification. Sprowi is included but setup is optional:
-`mise exec -- ./scripts/init.sh --with-sprowi`.
-
-Sprowi includes daily startup discovery with either Claude or Codex: dated public
-research, three reviewed and ranked bets, explicit owner feedback and private
-history. Proposals focus on small websites and web apps with a useful first flow,
-a planned Factory deployment/distribution path and measurable real usage. The
-first test includes a small build; paper-only exercises are not the default.
-Discovery describes these plans and does not build or deploy them automatically.
-`scripts/sprowi.sh discover schedule` previews an optional macOS job;
-`--install` enables it after owner authorization. No Codex app is required for
-the Claude engine. See the generated [discovery guide](template/docs/sprowi.md#daily-discovery-with-claude-or-codex)
-for prerequisites, research-source limits and verification boundaries.
-Each completed batch lands in `ideas/` next to hand-written ideas, under the
-next free numbers, and is committed there, so every idea goes through the same
-`idea-personas` review and `select`. Pushing those commits to the owner's
-explicitly configured private GitHub repository, for reading on a phone, is
-opt-in; see [where the ideas go](template/docs/sprowi.md#where-the-ideas-go).
+live verification. Use [Factory Hub](https://github.com/Deploy-your-Startup/startup-factory-hub) for discovery and delivery.
 
 ## Agent skills
 
-`scripts/init.sh` automatically installs the deployment, Sprowi task and idea
-review skills for your configured Claude Code, Codex or OpenCode agents.
-The deployment skill comes with the Startup CLI; the other two are installed
-with `gh skills` from your local Factory files. If prompted, update
-GitHub CLI. After setting up an agent later, rerun `scripts/init.sh`, then start
-a new agent session.
+`scripts/init.sh` installs the deployment skill from the Startup CLI. Manage ideas and feature requests in Factory Hub.
 
 Additional integrations from the [skills repository](https://github.com/Deploy-your-Startup/skills)
 are optional and are not installed automatically.
@@ -80,7 +58,7 @@ startup template update --version <release-tag>
 ```
 
 Review changes, resolve conflicts, run `mise run test` and commit the new answers.
-The registry and Sprowi configuration are owner-managed and preserved. Their new
+The registry and Factory settings are owner-managed and preserved. Their new
 defaults must be reviewed manually. Applications and deployment roles have
 separate update paths described in the generated README.
 
@@ -100,3 +78,11 @@ Use an immutable Git release tag for distribution. Before publishing, verify
 README commands against the released CLI and its pinned Factory default in a
 complete quickstart, verify public release refs and download URLs, review the
 license and run the lifecycle checks. No release is implied by a local render.
+
+## Upgrading an existing workspace
+
+Before updating, stop old discovery jobs and back up your workspace including
+ignored files. Use the [Factory Hub migration guide](https://github.com/Deploy-your-Startup/startup-factory-hub/blob/main/docs/sprowi.md)
+to import settings, tasks, experiments and local history. Review the import before
+running `startup template update`. The update removes the previous agent runtime.
+Keep the private backup outside version control.

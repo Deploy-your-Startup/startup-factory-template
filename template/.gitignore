@@ -13,5 +13,5 @@ __pycache__/
 .venv/
 node_modules/
 
-/sprowi/runs/
-/sprowi/discovery/state/
+/.factory-hub/
+/sprowi/

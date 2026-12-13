@@ -64,24 +64,10 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     const claudeSettings = JSON.parse(readFileSync(join(factory, ".claude/settings.json"), "utf8"));
     assert.equal(claudeSettings.extraKnownMarketplaces["startup-factory-mod"].source.repo, "Deploy-your-Startup/startup-factory-mod");
     assert.equal(claudeSettings.enabledPlugins["startup-factory@startup-factory-mod"], true);
-    assert.ok(!JSON.parse(readFileSync(join(factory, "sprowi/config.default.json"), "utf8")).publish.app.id);
-    assert.ok(!existsSync(join(factory, "sprowi/tasks")));
     assert.ok(!existsSync(join(factory, "copier.yml")));
     // GIVEN committed owner data and an independently customized shared file.
     const ownerRegistry = registry.replace("projects: []", "projects:\n  - name: owner-app\n    repo: https://github.com/example-owner/owner-app.git");
     writeFileSync(join(factory, "projects.yaml"), ownerRegistry);
-    const configPath = join(factory, "sprowi/config.default.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8")); config.publish.app.id = 123456;
-    writeFileSync(configPath, JSON.stringify(config));
-    const discoveryConfig = join(factory, "sprowi/discovery/config.json");
-    const discovery = JSON.parse(readFileSync(discoveryConfig, "utf8"));
-    discovery.language = "Owner language";
-    discovery.preferences = ["Owner's private audience"];
-    discovery.publish = { enabled: false, repository: "example-owner/private-factory" };
-    writeFileSync(discoveryConfig, JSON.stringify(discovery));
-    const privateHistory = join(factory, "sprowi/discovery/state/history");
-    mkdirSync(privateHistory, { recursive: true });
-    writeFileSync(join(privateHistory, "owner-note.txt"), "Private decisions survive updates\n");
     mkdirSync(join(factory, "discovery/2025-01-01"), { recursive: true });
     // Older reading exports wrapped source URLs in angle brackets, as CommonMark allows.
     const edition = "Owner reading edition\n\n[Source 1](<https://news.ycombinator.com/item?id=50193416>)\n";
@@ -105,10 +91,6 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.match(defaults, /checks: \[checks.test\]/);
     const ownerLine = defaults.replace("agent_turns: 60", "agent_turns: 75");
     writeFileSync(line, ownerLine);
-    const projectSettings = join(factory, "sprowi/projects/startup-factory.json");
-    const ownerSettings = JSON.parse(readFileSync(projectSettings, "utf8"));
-    ownerSettings.limits = { maxRounds: 1 };
-    writeFileSync(projectSettings, JSON.stringify(ownerSettings));
     commit(factory);
     // WHEN an existing customized workspace adopts a release, THEN only metadata is added.
     rmSync(join(factory, ".copier-answers.yml"));
@@ -121,9 +103,6 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     writeFileSync(join(source, "template/factory.yaml"), defaults.replace("agent_turns: 60", "agent_turns: 45"));
     writeFileSync(join(source, "template/SHARED-IMPROVEMENT.md"), "A new shared improvement\n");
     writeFileSync(join(source, "template/projects.yaml"), "projects: []\ntooling: []\n");
-    writeFileSync(join(source, "template/sprowi/config.default.json"), "{}\n");
-    writeFileSync(join(source, "template/sprowi/projects/startup-factory.json"), "{}\n");
-    writeFileSync(join(source, "template/sprowi/discovery/config.json"), "{}\n");
     const sharedReadme = join(source, "template/README.md.jinja");
     writeFileSync(sharedReadme, readFileSync(sharedReadme, "utf8").replace("## Set up your workspace", "A new shared onboarding improvement.\n\n## Set up your workspace"));
     commit(source); git(source, "tag", "v1.1.0");
@@ -137,10 +116,8 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.equal(readFileSync(join(factory, "SHARED-IMPROVEMENT.md"), "utf8"), "A new shared improvement\n");
     assert.equal(readFileSync(line, "utf8"), ownerLine);
     assert.equal(readFileSync(join(factory, "projects.yaml"), "utf8"), ownerRegistry);
-    assert.equal(readFileSync(configPath, "utf8"), JSON.stringify(config));
-    assert.equal(readFileSync(projectSettings, "utf8"), JSON.stringify(ownerSettings));
-    assert.equal(readFileSync(discoveryConfig, "utf8"), JSON.stringify(discovery));
-    assert.equal(readFileSync(join(privateHistory, "owner-note.txt"), "utf8"), "Private decisions survive updates\n");
+    assert.ok(!existsSync(join(factory, "sprowi")));
+    assert.ok(!existsSync(join(factory, "scripts/sprowi.sh")));
     assert.equal(readFileSync(join(factory, "discovery/2025-01-01/README.md"), "utf8"), edition);
     assert.match(readFileSync(join(factory, "README.md"), "utf8"), /Owner customization/);
     assert.match(readFileSync(join(factory, "README.md"), "utf8"), /new shared onboarding improvement/);
@@ -154,20 +131,6 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
 });
 
 
-test("GIVEN an owner idea repository in template defaults WHEN validating THEN automatic publication is rejected", () => {
-  const temp = mkdtempSync(join(tmpdir(), "factory-reading-privacy-"));
-  try {
-    copySource(temp);
-    mkdirSync(join(temp, "scripts"));
-    cpSync(join(root, "scripts/validate-template.py"), join(temp, "scripts/validate-template.py"));
-    const path = join(temp, "template/sprowi/discovery/config.json");
-    const config = JSON.parse(readFileSync(path, "utf8"));
-    config.publish = { enabled: true, repository: "example-owner/private-factory" };
-    writeFileSync(path, JSON.stringify(config));
-    const result = spawnSync(python, [join(temp, "scripts/validate-template.py")], { encoding: "utf8" });
-    assert.notEqual(result.status, 0); assert.match(result.stderr, /must not enable owner idea publication/);
-  } finally { rmSync(temp, { recursive: true, force: true }); }
-});
 
 for (const ownerPath of ["template/.git/config", "template/sprowi/tasks/private/task.md", "template/sprowi/runs/private/result.json", "template/sprowi/experiments/private/observation.json", "template/sprowi/discovery/state/feedback.jsonl", "template/discovery/2026-01-01/README.md", "template/.env"]) {
   test(`GIVEN owner state at ${ownerPath} WHEN validating THEN publication is rejected`, () => {

@@ -1,7 +1,7 @@
 # Factory operations
 
 Help the owner build, ship and validate ideas using this workspace. It holds the
-registry, scripts and optional Sprowi configuration; application code lives in
+registry and scripts; application code lives in
 the repositories under `projects/`. Read [VISION.md](../VISION.md): share reusable
 knowledge, invite contributions, and never publish personal startup lists,
 domains, production contexts, tasks, credentials or machine settings as
@@ -21,7 +21,6 @@ Read `run_e2e` in `.github/workflows/`: `false` means local E2E only,
 | Deploying, secrets, shared clusters, legal onboarding | the `deploy-your-startup` skill (`startup skills install`) |
 | A project's services, commands and ADRs | its own `AGENTS.md` under `projects/startups/<name>/` or `projects/tooling/<name>/` |
 | Contributing to the shared tooling | [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| Sprowi, the optional agent loop | [docs/sprowi.md](../docs/sprowi.md) |
 
 Do not restate those rules here. When one is wrong or missing, improve it at its
 source and contribute it back. After each launch, turn recurring issues into
@@ -72,7 +71,7 @@ deployment and template updates; never run Ansible directly or edit `deployment/
   the backend. See the [Deploy setup example](https://github.com/Deploy-your-Startup/deploy#hetzner-inference-for-a-backend).
 - Updates: `startup template update --version <release> --dry-run` in a clean
   repository, then apply, review, test and commit `.copier-answers.yml`. Factory
-  updates preserve the registry and Sprowi configuration. For all registered
+  updates preserve the registry and Factory settings. For all registered
   startups, preview with `scripts/update-templates.sh`, then apply locally with
   `scripts/update-templates.sh --apply`.
 - Shared roles and workflows: each startup runs one immutable release of the
@@ -121,7 +120,7 @@ project overrides when reviewing the diff.
 ## Guardrails
 
 - Ask before destructive operations: deleting resources, rotating secrets,
-  force-pushing, restores, VM or cluster changes. Sprowi runs and publishing
+  force-pushing, restores, VM or cluster changes. Agent runs and publishing
   also need the owner's authorization.
 - Before package updates (`update-vms`), OS upgrades or cluster upgrades, run
   `startup ansible backup --working-directory <project>/deployment --environment production`

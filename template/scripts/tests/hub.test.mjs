@@ -8,18 +8,6 @@ import { spawnSync } from "node:child_process";
 assert.ok(process.env.STARTUP_TEST_EXECUTABLE, "Run mise run test to use the locked test runtime");
 
 const source = new URL("../../", import.meta.url);
-test("GIVEN a differently named factory WHEN creating a hub task THEN the stable hub target resolves without personal projects", () => {
-  const root = mkdtempSync(join(tmpdir(), "renamed-factory-"));
-  try {
-    cpSync(new URL("sprowi", source), join(root, "sprowi"), { recursive: true });
-    cpSync(new URL("scripts", source), join(root, "scripts"), { recursive: true });
-    writeFileSync(join(root, "projects.yaml"), "projects: []\ntooling: []\n");
-    const result = spawnSync("bash", [join(root, "scripts/sprowi.sh"), "new", "startup-factory", "first-idea"], { cwd: root, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /first-idea/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
 test("GIVEN an unreachable repository WHEN setup clones it THEN setup fails before reporting completion", () => {
   const root = mkdtempSync(join(tmpdir(), "factory-clone-failure-"));
   try {

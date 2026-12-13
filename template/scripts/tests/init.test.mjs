@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-for (const scenario of ["success", "old-gh", "installation-failure"]) {
-test(`GIVEN Codex and ${scenario} WHEN init runs THEN Factory skills install locally or setup reports the error`, () => {
+test("GIVEN Codex WHEN init runs THEN only the CLI skill is installed", () => {
   const directory = mkdtempSync(join(tmpdir(), "factory-init-skills-"));
   try {
     const root = new URL("../../", import.meta.url);
@@ -31,10 +30,6 @@ test(`GIVEN Codex and ${scenario} WHEN init runs THEN Factory skills install loc
     for (const name of ["kubectl", "uv", "git", "mise"]) {
       writeFileSync(join(binaries, name), '#!/bin/bash\n[ "$1" = --version ] || exit 90\necho test-boundary\n', { mode: 0o755 });
     }
-    cpSync(new URL("skills/", root), join(directory, "skills"), { recursive: true });
-    // A new optional skill must not become part of the automatic installation.
-    mkdirSync(join(directory, "skills/optional-example"));
-    writeFileSync(join(directory, "skills/optional-example/SKILL.md"), "---\nname: optional-example\ndescription: Optional example\n---\n# Optional\n");
     const ghCode = `import pathlib, shutil, sys
 args = sys.argv[1:]
 if args == ['--version']: print('gh test boundary')
@@ -46,9 +41,6 @@ elif args[:2] == ['skills', 'install']:
 else: sys.exit(91)
 `;
     writeFileSync(join(binaries, "gh"), `#!/bin/bash\nexec ${quote(process.env.FACTORY_TEST_PYTHON)} -c ${quote(ghCode)} "$@"\n`, { mode: 0o755 });
-    if (scenario !== "success") {
-      writeFileSync(join(binaries, "gh"), `#!/bin/bash\n[ "$1" = --version ] && { echo test-gh; exit 0; }\n${scenario === "old-gh" ? "exit 1" : '[ "$1 $2 $3" = "skill install --help" ] && exit 0; echo installation-denied >&2; exit 1'}\n`, { mode: 0o755 });
-    }
     // WHEN the real init script completes against the isolated empty registry.
     const result = spawnSync("/bin/bash", [join(scripts, "init.sh")], {
       cwd: directory,
@@ -56,22 +48,11 @@ else: sys.exit(91)
       encoding: "utf8",
       timeout: 30000,
     });
-    if (scenario !== "success") {
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-      assert.match(result.stdout + result.stderr, scenario === "old-gh" ? /Update gh and rerun/ : /installation-denied/);
-      assert.doesNotMatch(result.stdout, /Cloning projects|Done! Projects/);
-      return;
-    }
     // THEN the installed content comes from the CLI and no legacy skill is requested.
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const bundled = spawnSync(join(binaries, "startup"), ["skills", "show"], { encoding: "utf8" });
     assert.equal(bundled.status, 0, bundled.stderr);
     assert.equal(readFileSync(join(directory, ".agents/skills/deploy-your-startup/SKILL.md"), "utf8"), bundled.stdout);
-    for (const skill of ["sprowi-task", "idea-personas"]) {
-      const installed = readFileSync(join(directory, ".agents/skills", skill, "SKILL.md"), "utf8");
-      const source = readFileSync(join(directory, "skills", skill, "SKILL.md"), "utf8");
-      assert.ok(installed.includes(source.slice(source.indexOf("\n# "))));
-    }
     assert.equal(existsSync(join(directory, ".agents/skills/optional-example")), false);
     assert.equal(existsSync(join(directory, ".claude/skills")), false);
     assert.equal(existsSync(join(directory, ".opencode/skills")), false);
@@ -80,7 +61,6 @@ else: sys.exit(91)
     rmSync(directory, { recursive: true, force: true });
   }
 });
-}
 
 test("GIVEN missing tools WHEN running init THEN it stops before setup and offers a pinned Git installation", () => {
   const directory = mkdtempSync(join(tmpdir(), "factory-init-"));
@@ -151,7 +131,6 @@ test("GIVEN the required tools but no kubectl WHEN init runs THEN setup complete
     // A first setup without a coding agent or deployed projects reports no errors.
     assert.match(result.stdout, /No coding agent found\. After installing one, run: startup skills install/);
     assert.doesNotMatch(result.stdout + result.stderr, /Error:|failed/);
-    assert.match(result.stdout, /After setting up your coding agent, rerun scripts\/init.sh/);
     assert.equal(existsSync(installerCalls), false);
     assert.doesNotMatch(result.stdout, /vault password/);
     assert.match(result.stdout, /Done! Projects are in/);

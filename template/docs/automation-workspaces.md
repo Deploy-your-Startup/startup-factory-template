@@ -5,12 +5,12 @@ gets its own clone of the Factory's remote default branch, outside the developme
 folder. Your local edits, staged files and current branch stay untouched.
 
 ```bash
-scripts/automation.sh prepare discovery --seed sprowi/discovery/state
-scripts/automation.sh path discovery
-scripts/automation.sh run discovery -- scripts/sprowi.sh discover run
+scripts/automation.sh prepare checks
+scripts/automation.sh path checks
+scripts/automation.sh run checks -- mise run test
 ```
 
-The path is `<factory-folder>-automation/discovery` beside the source Factory.
+The path is `<factory-folder>-automation/checks` beside the source Factory.
 The clone reads committed owner configuration from the remote default branch.
 Commit intentional configuration changes through your normal workflow first;
 uncommitted development settings are not copied. `--source /absolute/factory`
@@ -18,7 +18,7 @@ selects the original Factory when invoked elsewhere. The helper also remembers
 its source when called from a managed clone.
 
 `prepare --seed` migrates only explicitly selected, Git-ignored private data.
-Use it once before changing an existing schedule. The full discovery state includes
+Use it once before changing an existing schedule. The full checks state includes
 history, feedback and idempotency records; subsequent prepare calls leave the
 runner's newer state alone. The runner becomes the authoritative home for those
 records. Stop the old run before migration and point the existing schedule at the

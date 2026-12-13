@@ -5,9 +5,6 @@ _templates_suffix: .jinja
 _skip_if_exists:
   - projects.yaml
   - factory.yaml
-  - sprowi/config.default.json
-  - sprowi/projects/**
-  - sprowi/discovery/config.json
 project_name:
   type: str
   default: my-factory

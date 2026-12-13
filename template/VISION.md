@@ -15,7 +15,7 @@ We want an owner to be able to describe an idea or choose one the Factory
 suggests, then agree on a small experiment. Before launch, the owner chooses
 what user action would count, how much evidence is enough and when to look.
 
-Today, Sprowi can evaluate observations the owner records. Our goal is for it
+Today, Factory Hub can evaluate observations the owner records. Our goal is for it
 to collect the agreed measurements and report back after the experiment with
 the result, its limits and a suggested next step. The owner decides whether to
 continue, change the experiment or stop.
@@ -61,7 +61,7 @@ Contributors propose changes through pull requests.
 Distribute reusable knowledge, never personal startup lists, domains, production
 contexts, tasks, account identifiers, credentials or private machine settings.
 New factories start with an empty startup registry. The owner's portfolio and
-Sprowi configuration belong to their instance and must survive template updates.
+personal configuration belong to their instance and must survive template updates.
 Personal experience should become a general lesson or a neutral example before
 it enters the shared template.
 

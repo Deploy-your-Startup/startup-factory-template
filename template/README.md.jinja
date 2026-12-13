@@ -46,12 +46,7 @@ for new Windmill runs in `factory.yaml`. Each startup can specialize them.
 
 ## Agent skills
 
-`scripts/init.sh` automatically installs the deployment, Sprowi task and idea
-review skills for your configured Claude Code, Codex or OpenCode agents.
-The deployment skill comes with the Startup CLI; the other two are installed
-with `gh skills` from your local Factory files. If prompted, update
-GitHub CLI. After setting up an agent later, rerun `scripts/init.sh`, then start
-a new agent session.
+`scripts/init.sh` installs the deployment skill from the Startup CLI. Manage ideas and feature requests in Factory Hub.
 
 Additional integrations from the [skills repository](https://github.com/Deploy-your-Startup/skills)
 are optional and are not installed automatically.
@@ -103,9 +98,9 @@ startup template update --version <release-tag>
 ```
 
 Review the diff, resolve conflicts, run `mise run test` and commit the update with
-`.copier-answers.yml`. Your startup registry and Sprowi settings are preserved.
+`.copier-answers.yml`. Your startup registry and Factory settings are preserved.
 Review release notes for optional changes to those owner-managed files; new
-registry entries and Sprowi defaults are not applied automatically.
+registry entries and line defaults are not applied automatically.
 
 Update all registered startups from this workspace:
 
@@ -171,19 +166,6 @@ use the printed `--diff` command to export a patch. Review it
 before applying it to your checkout. Use `--prepare` to create a sandbox without
 launching the agent. Local bootstrap and Vault operations use `startup` from your
 own terminal with the project's configured credential backend.
-
-## Optional agent loop
-
-Run `scripts/init.sh --with-sprowi` only when you want the Sprowi agent loop. It needs
-Docker Desktop, sbx and an engine account. See [docs/sprowi.md](docs/sprowi.md) for
-setup, budgets, experiments and publishing with your own GitHub App. No App ID,
-personal task history or production credentials are bundled.
-
-For researched startup ideas, run `scripts/sprowi.sh ideas --engine claude`
-(or `--engine codex`; `--for <project>` focuses on one startup). Three reviewed
-ideas are added to `ideas/` and committed; nothing is built or deployed.
-An optional macOS schedule works without Codex; see
-[daily discovery](docs/sprowi.md#daily-discovery-with-claude-or-codex).
 
 ### Feature-Ergebnisse auf GitHub
 
