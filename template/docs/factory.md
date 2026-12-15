@@ -1,10 +1,14 @@
 # Set up a feature run
 
 Use a Startup Factory Hub version that supports version 1 station contracts.
-The portfolio's `factory.yaml` sets defaults for all startups when you onboard
-the portfolio. Repeat onboarding to import changed defaults. Windmill runs the
-Hub workflow, including plan review, owner approval, implementation, automated
-checks and independent review. The result is a Git branch.
+Each startup owns its `factory.yaml` and `startup-interface.yaml`, normally
+created by its startup template. The Factory workspace holds `projects.yaml`
+and tooling; it does not supply or inherit a shared process definition.
+Updates preserve a legacy workspace `factory.yaml` for reference. Review its
+publication settings and move any required restrictions to each startup before
+starting new runs. Configure each startup independently. Windmill runs the Hub workflow, including
+plan review, owner approval, implementation, automated checks and independent
+review. The result is a Git branch.
 
 ## Choose a test command
 

@@ -41,8 +41,9 @@ automatically; commit your other changes yourself.
 
 ## Configure the Factory
 
-[Choose the checks each startup offers](docs/factory.md) and set the defaults
-for new Windmill runs in `factory.yaml`. Each startup can specialize them.
+[Configure each startup’s process and checks](docs/factory.md) in its own
+`factory.yaml` and `startup-interface.yaml`. The startup template normally creates
+these files. This workspace keeps the registry; it has no shared process file.
 
 ## Agent skills
 
@@ -172,10 +173,10 @@ own terminal with the project's configured credential backend.
 Im Factory Hub mit PR-Unterstützung öffnen erfolgreiche neue Feature-Läufe
 einen Draft-PR gegen `main`. Der GitHub-Zugang des Startups benötigt
 Schreibrechte für Contents und Pull requests. Ein Merge bleibt manuell.
-Unter `workflows.feature.publish` in `factory.yaml` setzt du die Vorgabe
-für alle Startups. Einzelne Startups können in ihrer eigenen Datei etwa
+Jedes Startup legt unter `workflows.feature.publish` in seiner eigenen
+`factory.yaml` fest, wie es Ergebnisse ausliefert. Wähle beispielsweise
 `publish: {mode: branch}` für einen Push oder `publish: {mode: local}`
-für ein rein lokales Ergebnis wählen. Mit `automatic: false` startest du
+für ein rein lokales Ergebnis. Mit `automatic: false` startest du
 die Veröffentlichung selbst an der Ergebnisstation. Aktualisiere den Hub
-vor der Übernahme dieser Einstellung. Bestehende Portfolio-Dateien bleiben
-beim Template-Update erhalten.
+vor der Übernahme dieser Einstellung. Die Prozessdateien liegen ausschließlich
+in den jeweiligen Startup-Repositories.

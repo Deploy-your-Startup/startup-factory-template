@@ -4,8 +4,18 @@ _templates_suffix: .jinja
 # Seed owner files once. Future releases update the harness, not the portfolio.
 _skip_if_exists:
   - projects.yaml
+  # Preserve legacy owner files; new workspaces no longer receive this file.
   - factory.yaml
 project_name:
   type: str
   default: my-factory
   help: Name of your factory workspace
+
+# Copier removes files missing from the new render even with _skip_if_exists.
+# Remember the old layout so both update renders include the protected path.
+_external_data:
+  previous: .copier-answers.yml
+legacy_workspace_layout:
+  type: bool
+  default: "{{ '_commit' in _external_data.previous }}"
+  help: Preserve the root process file on workspaces created before startup-owned workflows.
