@@ -150,3 +150,48 @@ for (const ownerPath of ["template/.git/config", "template/sprowi/tasks/private/
     } finally { rmSync(temp, { recursive: true, force: true }); }
   });
 }
+
+test("Updating a legacy workspace preserves a customized factory.yaml", () => {
+  const temp = mkdtempSync(join(tmpdir(), "factory-upgrade-"));
+  try {
+    const source = join(temp, "source");
+    const factory = join(temp, "workspace");
+    copySource(source);
+    init(source);
+    // Reconstruct the prior release before the layout flag existed.
+    const config = join(source, "copier.yml");
+    const current = readFileSync(config, "utf8");
+    const guard = join(source, "template/{% if legacy_workspace_layout %}factory.yaml{% endif %}.jinja");
+    const placeholder = readFileSync(guard);
+    rmSync(guard);
+    writeFileSync(config, current.split("_external_data:")[0]);
+    const old = join(source, "template/factory.yaml");
+    const defaults = "version: 1\nextends: hub\nworkflows: {feature: {limits: {rework: 3}}}\n";
+    writeFileSync(old, defaults);
+    commit(source);
+    git(source, "tag", "v1.0.0");
+    run(python, ["-m", "cli.startup", "factory", "init", "--template", source,
+      "--version", "v1.0.0", "--project-dir", factory], temp);
+    init(factory);
+    git(factory, "remote", "add", "origin", "https://github.com/example-owner/workspace.git");
+    const file = join(factory, "factory.yaml");
+    assert.equal(readFileSync(file, "utf8"), defaults);
+    const customized = defaults.replace("rework: 3", "rework: 7");
+    writeFileSync(file, customized);
+    commit(factory);
+    rmSync(old);
+    writeFileSync(config, current);
+    writeFileSync(guard, placeholder);
+    commit(source);
+    git(source, "tag", "v1.1.0");
+    const update = ["-m", "cli.startup", "template", "update", "--version", "v1.1.0"];
+    const preview = run(python, [...update, "--dry-run"], factory);
+    assert.doesNotMatch(preview, /diff --git a\/factory\.yaml /);
+    assert.equal(git(factory, "status", "--porcelain"), "");
+    run(python, update, factory);
+    assert.ok(existsSync(file), git(factory, "status", "--short"));
+    assert.equal(readFileSync(file, "utf8"), customized);
+  } finally {
+    rmSync(temp, {recursive: true, force: true});
+  }
+});
