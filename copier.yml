@@ -4,6 +4,7 @@ _templates_suffix: .jinja
 # Seed owner files once. Future releases update the harness, not the portfolio.
 _skip_if_exists:
   - projects.yaml
+  # Preserve legacy owner files; new workspaces no longer receive this file.
   - factory.yaml
 project_name:
   type: str

@@ -86,10 +86,11 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.notEqual(spawnSync(python, command, {cwd:factory}).status, 0);
     assert.notEqual(spawnSync(python, [command[0], "../tooling", "false"], {cwd:factory}).status, 0);
     rmSync(demo, {recursive:true});
-    const line = join(factory, "factory.yaml");
-    const defaults = readFileSync(line, "utf8");
-    assert.match(defaults, /checks: \[checks.test\]/);
-    const ownerLine = defaults.replace("agent_turns: 60", "agent_turns: 75");
+    assert.ok(!existsSync(join(factory, "factory.yaml")), "The registry workspace must not seed a shared process");
+    const startup = join(factory, "projects/startups/owner-app");
+    mkdirSync(startup, {recursive: true});
+    const line = join(startup, "factory.yaml");
+    const ownerLine = "version: 1\nextends: hub\nworkflows: {feature: {limits: {rework: 2}}}\n";
     writeFileSync(line, ownerLine);
     commit(factory);
     // WHEN an existing customized workspace adopts a release, THEN only metadata is added.
@@ -100,7 +101,6 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.equal(readFileSync(join(factory, "projects.yaml"), "utf8"), ownerRegistry);
     commit(factory);
     const oldAnswers = readFileSync(join(factory, ".copier-answers.yml"), "utf8");
-    writeFileSync(join(source, "template/factory.yaml"), defaults.replace("agent_turns: 60", "agent_turns: 45"));
     writeFileSync(join(source, "template/SHARED-IMPROVEMENT.md"), "A new shared improvement\n");
     writeFileSync(join(source, "template/projects.yaml"), "projects: []\ntooling: []\n");
     const sharedReadme = join(source, "template/README.md.jinja");
@@ -115,6 +115,7 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     run(python, ["-m", "cli.startup", "template", "update", "--version", "v1.1.0"], factory);
     assert.equal(readFileSync(join(factory, "SHARED-IMPROVEMENT.md"), "utf8"), "A new shared improvement\n");
     assert.equal(readFileSync(line, "utf8"), ownerLine);
+    assert.ok(!existsSync(join(factory, "factory.yaml")), "Template updates must not recreate a shared process");
     assert.equal(readFileSync(join(factory, "projects.yaml"), "utf8"), ownerRegistry);
     assert.ok(!existsSync(join(factory, "sprowi")));
     assert.ok(!existsSync(join(factory, "scripts/sprowi.sh")));
