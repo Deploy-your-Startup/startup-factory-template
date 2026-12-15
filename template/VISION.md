@@ -20,6 +20,18 @@ to collect the agreed measurements and report back after the experiment with
 the result, its limits and a suggested next step. The owner decides whether to
 continue, change the experiment or stop.
 
+## One startup, two ways to work
+
+Owners should always be able to work interactively in a local checkout with
+an agent such as Codex or Claude Code, even without Factory Hub or Windmill.
+They can also hand an agreed task to the Factory and return for decisions.
+
+Both modes should use the same skills, scripts, tests, architecture notes and
+named actions from the startup's own Git repository. The production line
+chooses which capabilities to use. Owners should be able to change the line
+and the project harness independently, compare the same task and keep the
+better version. Local experiments carry no automatic approval to publish.
+
 ## We take care of the harness
 
 The harness brings together project templates, agent instructions, predictable

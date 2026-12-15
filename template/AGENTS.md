@@ -4,7 +4,7 @@ This hub holds the registry and scripts;
 application code lives in separate repositories under `projects/`.
 For work on the Startup Factory Hub application, use
 `projects/tooling/startup-factory-hub/` (Deploy-your-Startup/startup-factory-hub).
-Read [VISION.md](VISION.md) before product, design or positioning changes.
+Read [VISION.md](VISION.md) before product, design, positioning or harness changes.
 Keep personal portfolio data out of shared templates.
 
 Write GitHub release titles and notes in English for all Deploy Your Startup
