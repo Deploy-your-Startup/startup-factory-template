@@ -11,6 +11,8 @@ Write GitHub release titles and notes in English for all Deploy Your Startup
 tooling, including templates, regardless of the conversation language. Review
 generated notes before publishing. See [release guidance](CONTRIBUTING.md#tooling-releases).
 
+For interactive work follow [project harness instructions](docs/interactive-harness.md).
+
 ## Start with the task
 
 - Reusable Factory rules, docs and scripts: propose a PR in the shared template
