@@ -21,12 +21,14 @@ def main():
         parser.error("Choose an existing startup checkout under projects/startups.")
     if not args.command or not all(args.command):
         parser.error("Give the test command after the checkout name.")
-    target = root / "startup-interface.yaml"
+    if (root / "startup-interface.yaml").exists():
+        parser.error("Migrate the existing startup-interface.yaml to factory-interface.yaml first.")
+    target = root / "factory-interface.yaml"
     try:
         with target.open("x", encoding="utf-8") as file:
             file.write("version: 1\nactions:\n  checks.test:\n    argv: " + json.dumps(args.command) + "\n")
     except FileExistsError:
-        parser.error("startup-interface.yaml already exists. Edit it in the startup repository.")
+        parser.error("factory-interface.yaml already exists. Edit it in the startup repository.")
     print(f"Review and commit {target} in your startup. The test command has not run.")
 
 
