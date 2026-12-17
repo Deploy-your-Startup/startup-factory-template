@@ -46,6 +46,14 @@ Dependabot PRs always run E2E in CI. See [the shared testing decision](https://g
 
 ## Coding-agent behavior
 
+Start with the free preview. Before any live agent or judge call, show the
+owner the scope, session count and token estimate. Obtain explicit approval
+for that run and its token budget. Use the shared budgeted runner. Stop on
+budget exhaustion, provider errors or missing usage. Never retry, wait for
+a quota reset or increase a budget automatically. A full comparison matrix
+requires a separate explicit request. Normal checks and releases stay offline
+for these evaluations. Report skipped live checks.
+
 Whenever a change introduces or modifies expected coding-agent behavior through
 skills, AGENTS.md, prompts, templates or agent workflows, add or update a
 behavioral evaluation in the shared

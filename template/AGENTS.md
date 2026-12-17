@@ -15,8 +15,7 @@ generated notes before publishing. See [release guidance](CONTRIBUTING.md#toolin
 
 - Reusable Factory rules, docs and scripts: propose a PR in the shared template
   recorded in `.copier-answers.yml`. See [CONTRIBUTING.md](CONTRIBUTING.md).
-  After merge and release, other Factory owners can adopt the improvement with
-  `startup template update`. Keep owner-specific changes in this instance.
+  Adopt releases via `startup template update`. Keep owner-specific changes local.
 - Questions, reviews and planning: inspect local files; no automatic sync.
 - Code changes: inspect status and the target repository's `AGENTS.md`, then
   sync only affected repositories with `scripts/sync.sh --project <name>`
@@ -29,12 +28,12 @@ generated notes before publishing. See [release guidance](CONTRIBUTING.md#toolin
 
 ## Read details when needed
 
-Read relevant sources before acting. Fix shared rules at their source.
+Fix shared rules at their source.
 
 | Task | Source |
 |---|---|
 | Code changes, checks, completion evidence | [Testing policy](docs/testing-policy.md) and the target repository's `AGENTS.md` |
-| Agent instructions, skills, prompts | [Behavioral evaluations](docs/testing-policy.md#coding-agent-behavior) |
+| Agent instructions, skills, prompts | [Behavioral evaluations](docs/testing-policy.md#coding-agent-behavior). Preview only. Live runs require an explicit budget and approval. Full matrices require a separate request. |
 | Registry, setup, Git policy, template and shared deployment updates, portfolio operations | [Operations](docs/operations.md) |
 | Deployment, new workloads, CPU and memory limits, secrets, clusters, backups, upgrades and legal onboarding | `deploy-your-startup` skill; read before operating infrastructure or writing manifests |
 
