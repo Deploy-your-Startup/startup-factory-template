@@ -15,6 +15,9 @@ workflows need a [behavioral evaluation](template/docs/testing-policy.md#coding-
 ([ADR 0003](https://github.com/Deploy-your-Startup/cli/blob/main/docs/adr/0003-behavioral-agent-evaluations.md),
 [examples](https://github.com/Deploy-your-Startup/cli/blob/main/evals/README.md)).
 
+Preview evaluations only. Live runs require explicit owner approval of scope and
+token budget. Never run a full matrix without a separate explicit request.
+
 Run `mise run test`. The harness reuses `template/pyproject.toml` and
 `template/uv.lock` as the sole test dependency definition. uv installs the CLI and its locked
 dependencies into a local virtual environment. The test runner selects that
