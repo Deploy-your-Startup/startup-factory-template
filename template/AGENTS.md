@@ -35,6 +35,7 @@ operation. Fix shared rules at their source instead of duplicating them here.
 | Task | Source |
 |---|---|
 | Code changes, checks, completion evidence | [Testing policy](docs/testing-policy.md) and the target repository's `AGENTS.md` |
+| Skills, AGENTS.md, prompts and agent workflows | [Behavioral evaluation rule](docs/testing-policy.md#coding-agent-behavior), [ADR 0003](https://github.com/Deploy-your-Startup/cli/blob/main/docs/adr/0003-behavioral-agent-evaluations.md), [examples](https://github.com/Deploy-your-Startup/cli/blob/main/evals/README.md) |
 | Registry, setup, Git policy, template and shared deployment updates, portfolio operations | [Operations](docs/operations.md) |
 | Deployment, new workloads, CPU and memory limits, secrets, clusters, backups, upgrades and legal onboarding | `deploy-your-startup` skill; read before operating infrastructure or writing manifests |
 
