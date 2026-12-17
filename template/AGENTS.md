@@ -36,7 +36,7 @@ operation. Fix shared rules at their source instead of duplicating them here.
 |---|---|
 | Code changes, checks, completion evidence | [Testing policy](docs/testing-policy.md) and the target repository's `AGENTS.md` |
 | Registry, setup, Git policy, template and shared deployment updates, portfolio operations | [Operations](docs/operations.md) |
-| Deployment, secrets, clusters, backups, upgrades and legal onboarding | `deploy-your-startup` skill; read before operating infrastructure |
+| Deployment, new workloads, CPU and memory limits, secrets, clusters, backups, upgrades and legal onboarding | `deploy-your-startup` skill; read before operating infrastructure or writing manifests |
 
 `projects.yaml` is the registry source of truth. Verify Actions, DNS, HTTPS and
 cluster access before setting deployment fields. Run `mise run registry:check`
