@@ -1,7 +1,7 @@
 # Set up a feature run
 
 Use a Startup Factory Hub version that supports version 1 station contracts.
-Each startup owns its `factory.yaml` and `startup-interface.yaml`, normally
+Each startup owns its `factory.yaml` and `factory-interface.yaml`, normally
 created by its startup template. The Factory workspace holds `projects.yaml`
 and tooling; it does not supply or inherit a shared process definition.
 Updates preserve a legacy workspace `factory.yaml` for reference. Review its
@@ -18,7 +18,7 @@ For a project with an executable test script, run this from your Factory.
 python3 scripts/factory-interface.py example-app ./scripts/test --ci
 ```
 
-The helper writes a new `startup-interface.yaml` in the startup checkout.
+The helper writes a new `factory-interface.yaml` in the startup checkout.
 It never guesses a command, runs it or overwrites an existing file. Review
 and commit the interface on the startup branch your Factory uses. Keep
 credentials out of both files. Use commands you trust on the worker.
