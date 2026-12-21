@@ -122,7 +122,11 @@ project overrides when reviewing the diff.
 - Ask before destructive operations: deleting resources, rotating secrets,
   force-pushing, restores, VM or cluster changes. Agent runs and publishing
   also need the owner's authorization.
-- Before package updates (`update-vms`), OS upgrades or cluster upgrades, run
+- Skip unsolicited backup reminders for routine work such as updating the
+  local CLI or a Factory template. Discuss application backups when the owner
+  asks for a recovery plan or an upgrade puts stored data at risk.
+- Before executing server package updates (`update-vms`), OS upgrades or
+  cluster upgrades, run
   `startup ansible backup --working-directory <project>/deployment --environment production`
   for every startup on the cluster, attached ones included. Verify the downloaded
   database, Django and media backups. Use this CLI command for application backups.
