@@ -13,6 +13,9 @@ generated notes before publishing. See [release guidance](CONTRIBUTING.md#toolin
 
 ## Start with the task
 
+- Always let the Factory implement and verify its orders. If a run stalls or fails,
+  use Factory Engineer to improve the line and retry through the Factory.
+  Never finish the work manually or report success without a completed run.
 - Reusable Factory rules, docs and scripts: propose a PR in the shared template
   recorded in `.copier-answers.yml`. See [CONTRIBUTING.md](CONTRIBUTING.md).
   Adopt releases via `startup template update`. Keep owner-specific changes local.
