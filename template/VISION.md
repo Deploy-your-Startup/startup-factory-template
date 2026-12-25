@@ -33,6 +33,24 @@ improving reliability or preserving owner control. Avoid making people revisit
 stack debates and infrastructure choices before they can test an idea. Judge
 the foundation by how well it supports building and validation.
 
+## Build a reusable engine through real startup work
+
+We want teams to be able to run the Factory engine independently as open
+source. We will develop it inside Factory Hub first. Deploy Your Startup
+provides the use cases, from shipping a feature to testing a product idea.
+It owns the portfolio, Sprowi, deployment choices and the measures of success
+agreed with the owner.
+
+The engine should let people see, edit and run the same production line.
+Agents can propose a change. A program runs the required checks and records
+the result for the exact revision under review. People make the decisions
+reserved for them. If a check fails or evidence is missing, the line must
+block delivery even when an agent reports success.
+
+We want to compare different lines on the same task and starting revision.
+Those comparisons tell us how well the Factory works. What users do after
+launch tells the owner whether the product helped them.
+
 ## Every startup improves the foundation
 
 Each application keeps its own features and customizations. Lessons that apply
