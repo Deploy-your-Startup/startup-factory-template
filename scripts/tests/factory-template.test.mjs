@@ -84,6 +84,14 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     assert.match(readFileSync(contract, "utf8"), /argv: \["touch", "never created"\]/);
     assert.ok(!existsSync(join(factory, "never created")) && !existsSync(join(demo, "never created")));
     assert.notEqual(spawnSync(python, command, {cwd:factory}).status, 0);
+    // GIVEN a legacy contract WHEN initializing THEN preserve it and avoid ambiguous contracts.
+    const legacy = join(demo, "startup-interface.yaml");
+    const existing = readFileSync(contract, "utf8");
+    writeFileSync(legacy, existing);
+    rmSync(contract);
+    assert.notEqual(spawnSync(python, command, {cwd:factory}).status, 0);
+    assert.equal(readFileSync(legacy, "utf8"), existing);
+    assert.ok(!existsSync(contract));
     assert.notEqual(spawnSync(python, [command[0], "../tooling", "false"], {cwd:factory}).status, 0);
     rmSync(demo, {recursive:true});
     assert.ok(!existsSync(join(factory, "factory.yaml")), "The registry workspace must not seed a shared process");
