@@ -9,6 +9,8 @@ Always write GitHub release titles and notes in English across Deploy Your Start
 tooling and templates. Review generated notes before publishing.
 See [release guidance](CONTRIBUTING.md#tooling-releases).
 
+See [project commands](docs/interactive-harness.md).
+
 ## Start with the task
 
 - Only the Factory implements and verifies orders. Never finish them manually.
