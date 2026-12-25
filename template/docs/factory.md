@@ -1,14 +1,14 @@
 # Set up a feature run
 
-Use a Startup Factory Hub version that supports version 1 station contracts.
-Each startup owns its `factory.yaml` and `factory-interface.yaml`, normally
-created by its startup template. The Factory workspace holds `projects.yaml`
-and tooling; it does not supply or inherit a shared process definition.
-Updates preserve a legacy workspace `factory.yaml` for reference. Review its
-publication settings and move any required restrictions to each startup before
-starting new runs. Configure each startup independently. Windmill runs the Hub workflow, including
-plan review, owner approval, implementation, automated checks and independent
-review. The result is a Git branch.
+Commit the complete `factory.yaml` from the startup template in the startup
+repository. It declares every station, transition and publication setting.
+A startup without this file has no feature workflow. Windmill runs the
+revision selected for the order. The workspace holds the project registry.
+Older inherited workflows need a complete project file before another run.
+Keep any restrictions on publishing when you migrate.
+
+Use `factory-interface.yaml` for project commands and resources. The legacy
+name `startup-interface.yaml` also works. Keep only one interface.
 
 ## Choose a test command
 
@@ -37,28 +37,25 @@ actions:
   checks.test: {argv: [./scripts/test, --ci], report: build/junit.xml}
 ```
 
-Commit the matching `factory.yaml` in the same startup. Change only the
-settings you need. Here the owner accepts local evidence for the result branch.
-Deployment and launch approval remain separate decisions.
+Keep the rest of the generated workflow intact. For this interface, edit
+the existing `workflows.feature.stations.verify` entry as follows.
 
 ```yaml
-version: 1
-extends: hub
-workflows:
-  feature:
-    acceptance: local
-    stations:
-      verify:
-        setup: [setup.dependencies]
-        checks: [checks.test]
-        step_seconds: 1800
-      review:
-        inputs: [testing.review-policy]
-        instructions: Read the tests before the code.
+verify:
+  kind: script
+  setup: [setup.dependencies]
+  checks: [checks.test]
+  step_seconds: 1800
+  on: {pass: review, failed: rework}
 ```
+
+On the review station, set `inputs: [testing.review-policy]`. For a UI change,
+describe the visual evidence in the project's pull request template. The
+`publish` agent writes the title and description. The publisher attaches
+verified comparisons when the project check supplies them.
 
 Select all declared checks. Declare a report only if the command produces
 fresh JUnit XML. The Hub checks the references before the first model call.
-Open a station's **Projekt & YAML** tab to inspect the available actions
+Open a station's **Project & YAML** tab to inspect the available actions
 and settings. A new attempt reads a new snapshot. Existing attempts retain
 their original settings.

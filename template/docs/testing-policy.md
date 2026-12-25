@@ -44,6 +44,28 @@ and skips. Read `run_e2e` in the project workflow: `false` skips CI browser test
 `true` enables them.
 Dependabot PRs always run E2E in CI. See [the shared testing decision](https://github.com/Deploy-your-Startup/deploy/blob/main/docs/adr/0005-local-or-ci-e2e.md).
 
+## Coding-agent behavior
+
+Start with the free preview. Before any live agent or judge call, show the
+owner the scope, session count and token estimate. Obtain explicit approval
+for that run and its token budget. Use the shared budgeted runner. Stop on
+budget exhaustion, provider errors or missing usage. Never retry, wait for
+a quota reset or increase a budget automatically. A full comparison matrix
+requires a separate explicit request. Normal checks and releases stay offline
+for these evaluations. Report skipped live checks.
+
+Whenever a change introduces or modifies expected coding-agent behavior through
+skills, AGENTS.md, prompts, templates or agent workflows, add or update a
+behavioral evaluation in the shared
+[Promptfoo suite](https://github.com/Deploy-your-Startup/cli/blob/main/evals/README.md), which has runnable examples.
+Test realistic owner requests, with deterministic checks for verifiable outcomes
+and an LLM judge for meaning. Include positive and negative scenarios and verify
+that the evaluation detects the targeted failure. Report results and skipped
+evaluations as completion evidence. The
+[full rule](https://github.com/Deploy-your-Startup/cli/blob/main/docs/testing-policy.md#coding-agent-behavior) and
+[ADR 0003](https://github.com/Deploy-your-Startup/cli/blob/main/docs/adr/0003-behavioral-agent-evaluations.md) live in the CLI
+repository.
+
 ## CI and release evidence
 
 A green pipeline means the enabled checks passed. It does not prove complete
