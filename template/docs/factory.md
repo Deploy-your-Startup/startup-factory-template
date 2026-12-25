@@ -18,7 +18,7 @@ For a project with an executable test script, run this from your Factory.
 python3 scripts/factory-interface.py example-app ./scripts/test --ci
 ```
 
-The helper writes a new `startup-interface.yaml` in the startup checkout.
+The helper writes a new `factory-interface.yaml` in the startup checkout.
 It never guesses a command, runs it or overwrites an existing file. Review
 and commit the interface on the startup branch your Factory uses. Keep
 credentials out of both files. Use commands you trust on the worker.

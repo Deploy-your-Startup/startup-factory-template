@@ -80,7 +80,7 @@ test("GIVEN a generated factory with owner data WHEN previewing and applying the
     init(demo);
     const command = ["scripts/factory-interface.py", "contract-example", "touch", "never created"];
     run(python, command, factory);
-    const contract = join(demo, "startup-interface.yaml");
+    const contract = join(demo, "factory-interface.yaml");
     assert.match(readFileSync(contract, "utf8"), /argv: \["touch", "never created"\]/);
     assert.ok(!existsSync(join(factory, "never created")) && !existsSync(join(demo, "never created")));
     assert.notEqual(spawnSync(python, command, {cwd:factory}).status, 0);
