@@ -10,6 +10,14 @@ Read [VISION.md](template/VISION.md) and the generated
 Follow [Testing policy and completion evidence](template/docs/testing-policy.md);
 user flows are tested end to end with the real CLI and real Git repositories.
 
+Changes to expected agent behavior through skills, AGENTS.md, prompts or agent
+workflows need a [behavioral evaluation](template/docs/testing-policy.md#coding-agent-behavior)
+([ADR 0003](https://github.com/Deploy-your-Startup/cli/blob/main/docs/adr/0003-behavioral-agent-evaluations.md),
+[examples](https://github.com/Deploy-your-Startup/cli/blob/main/evals/README.md)).
+
+Preview evaluations only. Live runs require explicit owner approval of scope and
+token budget. Never run a full matrix without a separate explicit request.
+
 Run `mise run test`. The harness reuses `template/pyproject.toml` and
 `template/uv.lock` as the sole test dependency definition. uv installs the CLI and its locked
 dependencies into a local virtual environment. The test runner selects that
